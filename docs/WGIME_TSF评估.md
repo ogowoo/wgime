@@ -1,5 +1,10 @@
 # WgIme（纯 Python 版）→ TSF 输入法 技术评估
 
+> **状态：已放弃（2026-12-01 决策）**。TSF 路线不再投入：`wgime-tsf/` spike（里程碑①②）与
+> `tests/python-spike/` 已从工作区删除（git 历史保留，可随时捞回）。覆盖层的 UIPI / 注入兼容
+> 两个天花板问题继续由 keyfix / 剪贴板 / per-app 覆盖（pastemode.txt）+「以管理员运行」兜底。
+> 本文档与 `WGIME_TSF_语言选型.md` 仅作调研存档保留——**价值在于记录"为什么不做"，重启此方向前请先读完两份**。
+
 > 日期：2026-08-29　对象：`wgime-py-pure`（Python 3.13 + ctypes + tkinter，零 .NET）　结论：**可行但比 C# 版更重，建议独立子项目，先做 PoC spike**。原 bat/C# 版评估见本文件底部历史（被本版本取代，仅作对比）。
 
 ## 0. 结论先行
