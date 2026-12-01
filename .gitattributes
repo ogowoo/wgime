@@ -5,5 +5,5 @@
 # eol=crlf: stored as LF in the blob, checked out as CRLF on every platform.
 # (core.autocrlf is false in this repo so git does the conversion purely via
 # this attribute - no stray-CR corruption.)
+# (pattern has no slash -> matches bat/wgime.bat and any other wgime.bat below root)
 wgime.bat text eol=crlf
-wgtray.bat text eol=crlf

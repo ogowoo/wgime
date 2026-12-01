@@ -1,5 +1,9 @@
 # AGENTS 细节附录（AGENTS.md 的配套文件）
 
+> **路径提示（2026-12-01 重组）**：本文历史轮次叙述里的 `wgime.bat`/`WgIme.ps1`/`build-wgime-*.ps1`/
+> `sync-dist.ps1`/`config.txt`/`plugins\`/码表 txt 均指**仓库根**旧布局；现行布局见 AGENTS.md §2
+> （`bat\` / `ps1\` / `shared\` / `tools\`，`release\` 不再跟踪）。历史叙述不逐条改写。
+
 `AGENTS.md`（常驻上下文）只放**要照着做的规则**，受 65536 字节 workspace instruction 预算限制；
 这里放**完整细节**：实测数字、探针清单、历史轮次的来龙去脉、被精简掉的解释。
 **接手任务时先读 `AGENTS.md`；要动它指向的某块时，再来这里查对应章节。**

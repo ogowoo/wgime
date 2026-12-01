@@ -8,7 +8,7 @@
   - `engine.learn / learn_assoc / touch_recent / add_user_word / save_freq`      -> 记录
   - `run_launcher / find_launcher / _notify / _dfn`                              -> 记录
 数据隔离: 进程内把 `LOCALAPPDATA` 指到临时目录(用完删), 词库目录(`WGIME_DICT_DIR`)默认指向
-`wgime-py-pure\\package\\dicts`(无则仓库根) —— 用户真实的 `%LOCALAPPDATA%\\wgime-py` 绝不被读写。
+`wgime-py-pure\\package\\dicts`(无则 `shared\\`) —— 用户真实的 `%LOCALAPPDATA%\\wgime-py` 绝不被读写。
 
 用法 (在仓库根目录执行):
   python tests\\pure-state-harness.py              # 跑工作区源码
@@ -49,7 +49,7 @@ def pick_dict_dir():
     env = os.environ.get('WGIME_DICT_DIR')
     if env and os.path.exists(os.path.join(env, 'py.txt')):
         return env
-    for cand in (os.path.join(PURE, 'package', 'dicts'), REPO):
+    for cand in (os.path.join(PURE, 'package', 'dicts'), os.path.join(REPO, 'shared')):
         if os.path.exists(os.path.join(cand, 'py.txt')):
             return cand
     return None

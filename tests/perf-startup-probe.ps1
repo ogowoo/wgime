@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $dll = Join-Path $env:TEMP 'wgime-perf-test\WgIme.dll'
 $asm = [Reflection.Assembly]::LoadFile($dll)
 $wb = $asm.GetType('WordBoard')
-$bat = [IO.File]::ReadAllText((Join-Path ($PSScriptRoot | Split-Path -Parent) "wgime.bat"), [Text.Encoding]::UTF8) -replace "`r`n", "`n"
+$bat = [IO.File]::ReadAllText((Join-Path ($PSScriptRoot | Split-Path -Parent) "bat\wgime.bat"), [Text.Encoding]::UTF8) -replace "`r`n", "`n"
 function Get-HS($name) {
     $mm = "`n`$$name = @'`n"
     $p = $bat.IndexOf($mm)

@@ -18,8 +18,8 @@ Copy-Item (Join-Path $dist 'wgime-py.py') $pkg -Force
 Copy-Item (Join-Path $here 'run-csharp-plugin.ps1') $pkg -Force   # [csharp] sidecar
 Copy-Item (Join-Path $here 'package-readme.txt') (Join-Path $pkg 'README.txt') -Force   # 目录说明（源在 package-readme.txt，勿手改 package\README.txt）
 
-# 3. refresh dicts (码表 + import 产物) from the repo root -> package\dicts\
-$src = Split-Path $here -Parent
+# 3. refresh dicts (码表 + import 产物) from shared\ -> package\dicts\
+$src = Join-Path (Split-Path $here -Parent) 'shared'
 foreach ($n in @('py.txt', 'wb.txt', 'ec.txt', 'trad.txt', 'pywfreq.txt', 'en-freq.txt', 'import_py.txt', 'import_wb.txt', 'import_ec.txt')) {
     $p = Join-Path $src $n
     if (Test-Path $p) { Copy-Item $p $dicts -Force } else { Write-Warning "missing $n in $src" }

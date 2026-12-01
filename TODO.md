@@ -39,16 +39,20 @@
 
 ## 4. 工程加固 🟢
 
+- [x] **目录重组**（2026-12-01）：`bat/` `ps1/` `wgime-py-pure/` 三版分目录 + `shared/` 共享构建源 +
+      `tools/`；`release/` 与 `ps1/WgIme.ps1` 停止跟踪（构建产物），`.git` 停止继续膨胀
+- [ ] **历史体积清洗（可选，暂缓）**：`.git` 已 ~478MB（历史里的 ps1/码表大文件）；如在意克隆速度，
+      用 `git filter-repo` 重写历史 + force-push（会重写全部 tag，需协调）
 - [ ] **构建可复现**：`build-package.ps1` 内嵌 zip 去时间戳（SOURCE_DATE_EPOCH 或固定 dos时间），
       使 dist 字节级可复现，消除"发了另一个本地构建"的事故面
 - [ ] **构建脚本中文坑**：把"改 .py 只准用显式 UTF-8 API"沉淀为 lint（CI/预提交钩子检查 .ps1 是否含
       `Get-Content.*Set-Content` 改写 .py 的模式）
 - [ ] **CI 化**：目前测试全手工本机跑；至少 `undefined-globals` / `pure-state-harness` /
       `embedded-isolation-test` / `test_bar_render` 可无桌面跑，值得挂 GitHub Actions
-- [ ] **wgime.bat 14.6 万行单文件**：评估把 `$cs` 拆出为 `src/*.cs` 由构建脚本注入
+- [ ] **bat/wgime.bat 14.6 万行单文件**：评估把 `$cs` 拆出为 `src/*.cs` 由构建脚本注入
       （保留单文件分发，但源码可编译器检查/IDE 导航）——收益大但触碰 §3 整链，需专项评估
 - [ ] **release/docs 同步**：新文档 `docs/ARCHITECTURE.md`、`docs/PROJECT-ANALYSIS.md` 待下次
-      `sync-dist.ps1` 时纳入分发文档清单（当前只同步 `WGIME_*.md`）
+      `tools\sync-dist.ps1` 时纳入分发文档清单（当前只同步 `WGIME_*.md`）
 
 ## 5. 功能候选（来自文档"已知局限"与自然演进）🟢
 

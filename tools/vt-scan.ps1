@@ -22,7 +22,7 @@ $ErrorActionPreference = 'Stop'
 if (-not $ApiKey) { throw 'provide -ApiKey (free key from virustotal.com)' }
 
 if ($Path.Count -eq 0) {
-    $base = Join-Path $PSScriptRoot 'release'
+    $base = Join-Path (Split-Path $PSScriptRoot -Parent) 'release'
     $Path = @(
         (Join-Path $base 'WgIme.ps1'),
         (Join-Path $base 'wgime.bat')

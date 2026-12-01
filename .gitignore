@@ -10,13 +10,7 @@ tests/*-dump.txt
 # third-party data, re-downloadable (URL in build-full-singles.ps1 header)
 tests/pinyin-data.txt
 
-plugins/lt.txt
-
-# generated per-machine launcher shortcuts (should not exist anymore, safety)
-/wg-all/WgIme.lnk
-/wg-all/WgTray.lnk
-
-/tray_cs.cs
+shared/plugins/lt.txt
 
 # build-package.ps1 output: ready-to-copy package folder (regenerated from dist + repo dicts)
 /wgime-py-pure/package/
@@ -30,8 +24,11 @@ tests/interop/*.log
 tests/interop/*.png
 tests/interop/*.bin
 
-# rust TSF spike build artifacts (cargo checkout lives elsewhere)
-/wgime-tsf/target/
+# build artifacts: reproducible via ps1/build-wgime-ps1.ps1 + tools/sync-dist.ps1 and
+# distributed through GitHub Releases zips - not tracked (repo bloat: ~39MB x N versions)
+/WgIme.ps1
+/ps1/WgIme.ps1
+/release/
 
 # build-release-assets.ps1 staging dir (the zips go to the GitHub release, not the repo)
 /.release-stage-*/

@@ -20,7 +20,8 @@
 # ============================================================
 param([switch]$NoPayload)
 $ErrorActionPreference = 'Stop'
-$root = $PSScriptRoot
+$root = $PSScriptRoot            # ps1\ - build scripts + WgIme.ps1 output live here
+$repo = Split-Path $PSScriptRoot -Parent
 
 # ---- 1) build the DLL edition first (dicts/icon/emoji/trailer).
 #         Build it into a temp dir; the release folder keeps only the
@@ -118,7 +119,7 @@ $out = Join-Path $root 'WgIme.ps1'
 [IO.File]::WriteAllText($out, $outText, (New-Object System.Text.UTF8Encoding($true)))
 Write-Output ("WgIme.ps1 written: {0} bytes" -f (Get-Item $out).Length)
 # refresh the release folder (pure deliverables, no build/test files)
-$relOut = Join-Path $root 'release\WgIme.ps1'
+$relOut = Join-Path $repo 'release\WgIme.ps1'
 [IO.File]::WriteAllText($relOut, $outText, (New-Object System.Text.UTF8Encoding($true)))
 Write-Output ("release\WgIme.ps1 written: {0} bytes" -f (Get-Item $relOut).Length)
 

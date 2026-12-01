@@ -13,7 +13,7 @@ if (-not (Test-Path $mbPath)) {
     Write-Host "no cache - building via BuildDicts..."
     $bt = $wb.GetMethod('BuildDicts', [Reflection.BindingFlags]'Static,NonPublic,Public')
     # set SrcPy/SrcWb/SrcEc/SrcPyWords/SrcPyWf from wgime.bat here-strings (reuse Get-HereString logic)
-    $bat = [IO.File]::ReadAllText((Join-Path ($PSScriptRoot | Split-Path -Parent) "wgime.bat"), [Text.Encoding]::UTF8) -replace "`r`n", "`n"
+    $bat = [IO.File]::ReadAllText((Join-Path ($PSScriptRoot | Split-Path -Parent) "bat\wgime.bat"), [Text.Encoding]::UTF8) -replace "`r`n", "`n"
     function Get-HS($name) {
         $mm = "`n`$$name = @'`n"
         $p = $bat.IndexOf($mm)

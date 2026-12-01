@@ -66,17 +66,28 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File WgIme.ps1      # 按 con
 
 > 详细说明见 [docs/WGIME_使用说明.md](docs/WGIME_使用说明.md)（快捷键总表 / 四种模式 / 造词 / 码表导入 / 固化）、[docs/WGIME_技术文档.md](docs/WGIME_技术文档.md)（架构 / 启动链 / 载荷机制）。版本更新见 [CHANGELOG.md](CHANGELOG.md)。
 
+## 仓库布局（2026-12-01 重组）
+
+```
+bat\            bat 版：wgime.bat（C# 源码真身）
+ps1\            ps1 版：build-wgime-dll.ps1 / build-wgime-ps1.ps1 / WgIme.ps1（构建产物，不跟踪）
+wgime-py-pure\  纯 Python 版（源码 / 构建 / 测试 / dist / package）
+shared\         三版共享构建源：config.txt / tools.txt / 码表 *.txt / plugins\*.txt
+tests\          测试与探针　　tools\  sync-dist.ps1 / vt-scan.ps1　　docs\  文档
+release\        分发目录（本地由 sync-dist + build-wgime-ps1 生成，git 不跟踪；成品走 GitHub Releases）
+```
+
 ## 构建与测试（Windows PowerShell 5.1）
 
 ```powershell
-# WgIme ps1 版（从 wgime.bat 提取 C# 编译 DLL + 组包）
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File build-wgime-ps1.ps1
+# WgIme ps1 版（从 bat\wgime.bat 提取 C# 编译 DLL + 组包）
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ps1\build-wgime-ps1.ps1
 # 测试
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\wgime-ps1.tests.ps1   # WgIme ps1 版回归
 ```
 
-> `wgime.bat`（bat 版主源，含全部 C# 与基础码表）已入库；`build-wgime-ps1.ps1` 从它提取代码。
-> 根目录 `py.txt`/`wb.txt`/`ec.txt`/`import_*.txt` 是构建用码表——**已入库跟踪**（`build-wgime-dll.ps1` 用它们生成 `WgIme.ps1` 的 trailer、`wgime.bat` 的数据块 refresh 也读它们；见 AGENTS §5.5）。原独立 WgTray 分发文件（wgtray.bat / WgTray.ps1 / wgtray-nopayload.bat）已退役并由 git 删除——`mode=tray` 完全替代（历史版本在早期 git 提交中）。
+> `bat\wgime.bat`（bat 版主源，含全部 C# 与基础码表）已入库；`ps1\build-wgime-ps1.ps1` 从它提取代码。
+> `shared\` 下 `py.txt`/`wb.txt`/`ec.txt`/`import_*.txt` 是构建用码表——**已入库跟踪**（`ps1\build-wgime-dll.ps1` 用它们生成 `WgIme.ps1` 的 trailer、`wgime.bat` 的数据块 refresh 也读它们；见 AGENTS §5.5）。原独立 WgTray 分发文件（wgtray.bat / WgTray.ps1 / wgtray-nopayload.bat）已退役并由 git 删除——`mode=tray` 完全替代（历史版本在早期 git 提交中）。
 
 ## bat 版 vs ps1 版（取舍分析）
 
@@ -96,20 +107,20 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\wgime-ps1.tests.ps
 
 ## 分发（release/）
 
-`release\` 是完整分发目录：`wgime.bat`（bat 版，双击即用）+ `WgIme.ps1`（ps1 版，命令行干净规避 EDR）+ `config.txt`（含 `mode = ime|tray`）+ `tools.txt` + `plugins\` + 码表 txt + `docs\`。两版都支持 ime/tray 运行模式；ps1 版不产生任何 .dll/.bat 启动器/快捷方式。用 `sync-dist.ps1` 从仓库根刷新。
+`release\` 是完整分发目录（**本地生成，git 不跟踪**——克隆后先跑 `tools\sync-dist.ps1` + `ps1\build-wgime-ps1.ps1` 重建；成品分发走 GitHub Releases 的 zip）：`wgime.bat`（bat 版，双击即用）+ `WgIme.ps1`（ps1 版，命令行干净规避 EDR）+ `config.txt`（含 `mode = ime|tray`）+ `tools.txt` + `plugins\` + 码表 txt + `docs\`。两版都支持 ime/tray 运行模式；ps1 版不产生任何 .dll/.bat 启动器/快捷方式。
 
 ## 文件说明
 
 | 文件 | 作用 |
 |---|---|
-| `wgime.bat` | 程序本体 + 构建主源（bat 版带载荷，内嵌 C# + 基础码表；纯 CRLF 无 BOM） |
-| `WgIme.ps1` | ps1 版（PS 引导 + 内嵌 base64 预编译 DLL） |
-| `config.txt` | 共用配置（`mode = ime|tray` 运行模式 / 输入法键 / `app=` 应用 / `hotkey_*`） |
-| `tools.txt` | 工具箱配置（`[tab 标签页]` / `[按钮名]` / `code = xxx` 启动编码 / 步骤行） |
-| `plugins/` | 插件目录（步骤 DSL / 插件；规范见 [docs/WGIME_插件规范.md](docs/WGIME_插件规范.md)、窗体风格见 [docs/WGIME_窗体设计语言.md](docs/WGIME_窗体设计语言.md)） |
-| `build-wgime-ps1.ps1` | 从 wgime.bat 构建 WgIme.ps1（编译 DLL + base64 嵌入 + release 同步） |
-| `sync-dist.ps1` | 一键刷新 release 分发目录（config/tools/插件/码表/文档/wgime.bat） |
-| `vt-scan.ps1` | VirusTotal 一键扫描脚本（release 分发文件） |
+| `bat\wgime.bat` | 程序本体 + 构建主源（bat 版带载荷，内嵌 C# + 基础码表；纯 CRLF 无 BOM） |
+| `ps1\WgIme.ps1` | ps1 版（PS 引导 + 内嵌 base64 预编译 DLL；构建产物，不入库） |
+| `shared\config.txt` | 共用配置（`mode = ime|tray` 运行模式 / 输入法键 / `app=` 应用 / `hotkey_*`） |
+| `shared\tools.txt` | 工具箱配置（`[tab 标签页]` / `[按钮名]` / `code = xxx` 启动编码 / 步骤行） |
+| `shared\plugins\` | 插件目录（步骤 DSL / 插件；规范见 [docs/WGIME_插件规范.md](docs/WGIME_插件规范.md)、窗体风格见 [docs/WGIME_窗体设计语言.md](docs/WGIME_窗体设计语言.md)） |
+| `ps1\build-wgime-ps1.ps1` | 从 bat\wgime.bat 构建 ps1\WgIme.ps1（编译 DLL + base64 嵌入 + release 同步） |
+| `tools\sync-dist.ps1` | 一键刷新 release 分发目录（shared\ + bat\wgime.bat + 文档） |
+| `tools\vt-scan.ps1` | VirusTotal 一键扫描脚本（release 分发文件） |
 | `tests/` | 回归测试（wgime-ps1 等） |
 | `wgime-py-pure/` | **纯 Python 版**：`main.py`(状态机/注入/tray api) / `hook.py`(ctypes 键盘钩子) / `win.py`(ctypes Win32 注入+原生剪贴板+UIA 光标) / `bar.py`(无边框圆角候选条) / `engine.py`(码表/候选/词频/造句) / `plugins.py`(插件+步骤DSL) / `tools.py`(工具箱等) / `tray.py`(pystray 双语托盘) / `ui.py`(窗体设计语言实现) / `wspy.py`(WS 客户端) / `plugins\*.py`(Python 插件) |
 | `wgime-py-pure\build-wgime-pure.py` | 生成纯 Python 单文件 `dist\wgime-py.py`（内嵌全部模块+插件+第三方库） |

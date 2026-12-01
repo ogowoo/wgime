@@ -134,17 +134,18 @@ Python 版由 `main.is_tray_mode()` 分支同样处理。
 ## 3. 分发与构建链
 
 ```
-wgime.bat（C# 源码真身 + 瘦 DLL 载荷 + 码表数据块）
+bat\wgime.bat（C# 源码真身 + 瘦 DLL 载荷 + 码表数据块）
    │  tests\rebuild-wgime-bat-payload.ps1   ← 改 $cs 后必跑（重编译瘦 DLL）
-   ▼  build-wgime-dll.ps1                   ← 编译完整 DLL（含码表+launcher+trailer）
-WgIme.ps1 ← build-wgime-ps1.ps1（提取 C# → 编译 → base64 嵌入）→ 同步 release\
+   ▼  ps1\build-wgime-dll.ps1               ← 编译完整 DLL（含码表+launcher+trailer；码表读 shared\）
+ps1\WgIme.ps1 ← ps1\build-wgime-ps1.ps1（提取 C# → 编译 → base64 嵌入）→ 同步 release\
+   （WgIme.ps1 与 release\ 均为构建产物，git 不跟踪；分发走 GitHub Releases zip）
 
 wgime-py-pure\*.py（模块源码）
    │  build-wgime-pure.py（收集模块+插件+第三方 zip，构建期 verify_thirdparty_isolation）
-   ▼  build-package.ps1（重建 dist + 组装 package\）
+   ▼  build-package.ps1（重建 dist + 组装 package\；码表/config/插件读 shared\）
 dist\wgime-py.py + package\（生产目录）
 
-sync-dist.ps1：config/tools/插件/码表/docs/wgime.bat → release\ 一键刷新
+tools\sync-dist.ps1：shared\（config/tools/插件/码表/README.release）+ bat\wgime.bat + docs → release\
 发版：tests\build-release-assets.ps1 -Version X → tests\publish-release.ps1
      → 预检 release-assets-check.py（28 项）→ 发布后回验（SHA256/内层一致性/tag）
 ```

@@ -11,19 +11,30 @@
 WgIme = 免安装单文件悬浮输入法（拼音/五笔/混合/英汉词典）。每个分发文件内置两种**运行模式**：`ime`（输入法，默认）与 `tray`（纯托盘工具箱，原独立 WgTray 已收敛为此模式）。
 三种形态（bat 带载荷 / ps1 带载荷 / 纯 Python），全部单文件自包含，每种都支持 ime/tray 双模式。
 
-## 2. 关键文件与职责
+## 2. 目录布局与关键文件（2026-12-01 重组）
+
+```
+bat\            bat 版（C# 源码真身）：wgime.bat
+ps1\            ps1 版：build-wgime-dll.ps1 / build-wgime-ps1.ps1 / WgIme.ps1（产物，不跟踪）
+wgime-py-pure\  纯 Python 版（源码 + 构建 + 测试 + dist\ + package\）
+shared\         三版共享构建源：config.txt / tools.txt / 码表 *.txt / plugins\*.txt / README.release.txt
+tests\          测试 + 探针 + 构建辅助（rebuild-wgime-bat-payload.ps1 等）
+tools\          sync-dist.ps1 / vt-scan.ps1
+docs\           文档（ARCHITECTURE.md / PROJECT-ANALYSIS.md / WGIME_*.md）
+release\        分发目录：**不再跟踪**（.gitignore），sync-dist.ps1 本地重建
+```
 
 | 文件 | 角色 | 注意 |
 |---|---|---|
-| `wgime.bat` | **C# 源码真身** + bat 版（内嵌瘦 DLL + 码表 `###WGIME_DATA###` 数据块） | 改输入法/工具箱/插件核心逻辑一律改这里 |
-| `WgIme.ps1` | WgIme ps1 版（内嵌完整 DLL + 码表 trailer） | **从 wgime.bat 生成**，不要手改 |
-| `build-wgime-dll.ps1` | 编译 WgIme 完整 DLL（含码表 + WgImeLauncher + trailer） | 给 ps1 版用 |
-| `build-wgime-ps1.ps1` | 组装 WgIme.ps1（调 build-wgime-dll 到临时目录再 base64 嵌入） | 同步 root + release |
-| `tests\rebuild-wgime-bat-payload.ps1` | **重编译 wgime.bat 的内嵌瘦 DLL**（纯 WordBoard，555KB） | 改 wgime.bat 的 `$cs` 后必须跑这个 |
-| `config.txt` / `tools.txt` | 配置 / 工具箱模板 | root 与 release 同步 |
-| `plugins\*.txt` | 插件（calc 种子 / clock / chat / clean-bin / qping / wgtranslate） | 三处同步 |
-| `sync-dist.ps1` | **一键刷分发目录**（config/tools/插件/码表/文档/wgime.bat → release） | 改完这些文件后跑一次 |
-| `release\` | 纯成品目录 | 成品 + 码表 txt + config/tools + docs + plugins，不放 build/test |
+| `bat\wgime.bat` | **C# 源码真身** + bat 版（内嵌瘦 DLL + 码表 `###WGIME_DATA###` 数据块） | 改输入法/工具箱/插件核心逻辑一律改这里 |
+| `ps1\WgIme.ps1` | WgIme ps1 版（内嵌完整 DLL + 码表 trailer） | **从 bat\wgime.bat 生成**，不要手改；构建产物不入库 |
+| `ps1\build-wgime-dll.ps1` | 编译 WgIme 完整 DLL（含码表 + WgImeLauncher + trailer） | 给 ps1 版用；码表读 `shared\` |
+| `ps1\build-wgime-ps1.ps1` | 组装 ps1\WgIme.ps1（调 build-wgime-dll 到临时目录再 base64 嵌入） | 同步 ps1\ + release\ |
+| `tests\rebuild-wgime-bat-payload.ps1` | **重编译 bat\wgime.bat 的内嵌瘦 DLL**（纯 WordBoard，555KB） | 改 bat 的 `$cs` 后必须跑这个 |
+| `shared\config.txt` / `tools.txt` | 配置 / 工具箱模板 | sync-dist 同步到 release |
+| `shared\plugins\*.txt` | 插件（calc 种子 / clock / chat / clean-bin / qping / wgtranslate） | 三处同步 |
+| `tools\sync-dist.ps1` | **一键刷分发目录**（shared\ + bat\wgime.bat + docs → release\） | 改完这些文件后跑一次 |
+| `release\` | 纯成品目录（本地生成，**git 不跟踪**；分发走 GitHub Releases zip） | 克隆后先跑 sync-dist + build-wgime-ps1 重建 |
 | `AGENTS-DETAIL.md` | **本文件的细节附录**（实测数字/探针清单/历史轮次来龙去脉） | 本文件有 64KB 注入上限；正文只留规则，动手前按指针去读对应章节（§D2 性能、§D3 状态速览） |
 
 > **运行模式（ime/tray）**：wgtray 已于 2026-09 退役，收敛为 wgime 的运行模式 —— 每个分发文件(bat/ps/py)
@@ -32,14 +43,14 @@ WgIme = 免安装单文件悬浮输入法（拼音/五笔/混合/英汉词典）
 
 ## 3. 改动后必做的连锁动作
 
-**改了 `wgime.bat` 的 C#（`$cs`）**：
+**改了 `bat\wgime.bat` 的 C#（`$cs`）**：
 1. `powershell -File tests\rebuild-wgime-bat-payload.ps1`（重编译 bat 内嵌瘦 DLL）
-2. `powershell -File build-wgime-ps1.ps1`（重生成 WgIme.ps1 + 同步 release）
-3. `Copy-Item wgime.bat release\wgime.bat`（手动同步，build 脚本不复制它）
+2. `powershell -File ps1\build-wgime-ps1.ps1`（重生成 ps1\WgIme.ps1 + 同步 release）
+3. `powershell -File tools\sync-dist.ps1`（同步 bat\wgime.bat 等到 release）
 4. 跑测试（见 §4）
 5. 更新 CHANGELOG.md + 相关 docs
 
-**改了 `config.txt`/`tools.txt`/插件 `plugins\*.txt`/码表 `py.txt`/`wb.txt`/`ec.txt`/`import_*`/文档 `docs\WGIME_*.md`/`wgime.bat`**：跑 `powershell -File sync-dist.ps1` 一键同步到 release（替代手工 Copy-Item；码表只进 release，文档只进 release\docs，WGIME_*.md 不含 AGENTS/CHANGELOG）。
+**改了 `shared\` 下任何文件（config/tools/插件/码表）或 `docs\WGIME_*.md` 或 `bat\wgime.bat`**：跑 `powershell -File tools\sync-dist.ps1` 一键同步到 release（文档只进 release\docs，WGIME_*.md 不含 AGENTS/CHANGELOG）。
 
 ## 4. 测试
 
@@ -74,7 +85,7 @@ python wgime-py-pure\tests\test_bar_render.py        # 候选条渲染: AST 结�
 python wgime-py-pure\tests\bar-pos-test.py          # 候选条位置记忆: 13 项(结构 6 + 真建窗口 7; 旧代码 9 红, §58/§D59)
 ```
 
-- **`tests\pure-state-harness.py`（纯 Python 版状态机回归）**：真跑 `wgime-py-pure\main.py` 的**前缀**（截止到 `# ---------- 主循环: 轮询钩子事件 ----------`，真 engine + 真状态机），只把副作用出口打桩（注入/托盘/词频落盘/插件执行/启动器）；进程内把 `LOCALAPPDATA` 指到临时目录（用完删）、`WGIME_DICT_DIR` 默认 `wgime-py-pure\package\dicts`（无则仓库根），**用户真实的 `%LOCALAPPDATA%\wgime-py` 绝不读写**（脚本会断言 `DATA_DIR` 在临时目录内，否则退出码 2）。改上屏路径/状态机（`commit`/`record_commit`/`handle`/`handle_punct`/`refresh`）后跑它。首跑会打印一条 `[wgime] dict-cache load failed`（隔离目录无缓存）属正常。
+- **`tests\pure-state-harness.py`（纯 Python 版状态机回归）**：真跑 `wgime-py-pure\main.py` 的**前缀**（截止到 `# ---------- 主循环: 轮询钩子事件 ----------`，真 engine + 真状态机），只把副作用出口打桩（注入/托盘/词频落盘/插件执行/启动器）；进程内把 `LOCALAPPDATA` 指到临时目录（用完删）、`WGIME_DICT_DIR` 默认 `wgime-py-pure\package\dicts`（无则 `shared\`），**用户真实的 `%LOCALAPPDATA%\wgime-py` 绝不读写**（脚本会断言 `DATA_DIR` 在临时目录内，否则退出码 2）。改上屏路径/状态机（`commit`/`record_commit`/`handle`/`handle_punct`/`refresh`）后跑它。首跑会打印一条 `[wgime] dict-cache load failed`（隔离目录无缓存）属正常。
 
 - **测试要自足、且不许被"现场"干扰**（第七十六轮两条实证）：① 机器绝对路径/外部 fixture 一律**现造**
   （`stream-asr-test.py` 曾写死 `...\portable\test-zh.wav` —— 本机没这文件就整份全红，且末行 `SEEN[-1]` 直接
@@ -91,7 +102,7 @@ python wgime-py-pure\tests\bar-pos-test.py          # 候选条位置记忆: 13 
 2. 编码|`wgime.bat` UTF-8 无 BOM(C# 内中文直用). `.ps1` 构建脚本须 ASCII(PS 5.1 按 ANSI 读),非 ASCII 入 UTF-8 模板文件; 测试脚本同 ASCII.
 3. 提交消息|含 `>`/`▶`/中文者用 `git commit -F 文件`,勿用 `-m`(毁 PowerShell 解析).
 4. 大件推送|39MB ps1 或 HTTP 408,先 `git config core.compression 0`.
-5. 码表 txt|`py.txt`/`wb.txt`/`ec.txt`/`import_*` 已入库跟踪(根目录=构建源); `build-wgime-dll` 亦用其生成 trailer.
+5. 码表 txt|`py.txt`/`wb.txt`/`ec.txt`/`import_*` 已入库跟踪(`shared\`=构建源); `ps1\build-wgime-dll` 亦用其生成 trailer.
 6. 瘦 DLL 陷阱|`build-wgime-dll.ps1` 产完整 DLL(含码表+launcher,5.3MB),只给 WgIme.ps1; `wgime.bat` 内嵌须纯 WordBoard(555KB),必用 `tests\rebuild-wgime-bat-payload.ps1` 生成,否则涨到 9.6MB.
 7. WordBoard 解耦|WordBoard 不硬引用 WgImeLauncher,用 `TrailerExtractor` 委托字段; bat 版不设(码表走 RunApp 参数),ps1 版 launcher 设之. 保持此解耦.
 8. 种子|首播只留 `tools.txt`+`plugins\README.txt`+`plugins\calc.txt`(三段 here-string: `$seedTools`/`$seedPluginReadme`/`$seedCalc`). `config.txt` 由运行时 C# `DefaultConfigText()` 生成,非种子.
@@ -116,7 +127,7 @@ python wgime-py-pure\tests\bar-pos-test.py          # 候选条位置记忆: 13 
 27. 反向差异清单(python 有 C# 无,勿「对齐」掉)|`cnpunct`+Ctrl+. 全角标点、**密码框自动英文**(`password_en`/`password_uia` + 探测助手, §56)、`F8` 硬开关、`Ctrl+Alt+Q` 退出、候选条主题(dark/light)、`learnk`/`recentk`+近期热度(§14)、剪贴板「粘贴上屏」、`_CLIP_FORCE`(开始菜单/搜索强制剪贴上屏)、tray 的整句/联想/全角标点开关、「译文」选项、造词对话框(C# 是剪贴板直造)、状态提示点 `statedot`(默认关,§D11.2). 往 C# 补须用户明示(得走 §3 的瘦 DLL+ps1+15 项测试整链). C# `inDialog` 有意不跟进(python 造词/导入框含文本框,须输入法可用). 第五十二轮登记、用户已确认保持现状: ①Shift 轻拍更保守(Ctrl/Alt/Win 按住不武装、松键 0.4s 时限); ②字母键判定排在空格/翻页之后(故 `key_first = a` 时 python 当空格确认、C# 当字母入码). python 有意胜 C#: `_save_cfg` 写败弹气泡、`calc._to_long` 越界报 `Err`、`_write_config` 保持 config.txt 原行尾. 第六十七轮: `keyfix` 牺牲字符用 `U+200B`(`win.QT_FIX_SENTINEL`),C# 用 `'X'` —— 勿改回 `ord('X')`; 改此跑 `%TEMP%\wg-r67-qtfix-probe.py`. 原文 §D21.
 28. 用户可改文本一律 `engine.read_text()`|(`utf-8-sig`→`gbk`→`utf-8+replace`). 记事本「另存为 ANSI(GBK)」后再 `open(..., encoding='utf-8')` 会抛 UnicodeDecodeError 崩启动(C# `File.ReadAllLines(UTF8)` 替换式解码,不抛). `read_text` 仅以 OSError 表不可读; 新读取点照办. 名单: `config.txt`/`tools.txt`/`plugins\*.txt`/`pastemode.txt`/`plugins-disabled.txt`/`userwords.txt`/`userdict_*.txt`/`lastpick_*.txt`/`assoc.txt`; 便签 `notes\*.txt`/`notes.txt`/`notes-meta.txt`/`note-color.txt`(彼处 `except OSError` 抓不到解码错→便签窗半死); 码表与插件 `py.txt`/`wb.txt`/`ec.txt`/`trad.txt`/`import_*.txt`(`engine.parse_dict` 快路径 `utf-8-sig`、失败退 `read_text`; BOM 会令首行读不进)、`load_import_base`、插件 `.py`(`main._py_plugin_meta_static`). 写侧对齐 C# 行尾: `engine.write_import_file` 须带 `newline='\n'`(C# `ImportCodeTable` 写裸 LF; `import_*.txt` 入库跟踪,翻 CRLF=整文件 diff); `config.txt` 为 C# `WriteAllLines`(CRLF),默认即可. 读侧: `read_text` 不做 universal newlines,行尾 `\r` 入值 —— 见 §39. 原文 §D22.
 29. 未闭合多行块整块弃|同 C# `ParseToolSteps`/`LoadTools`(块遇闭标签才入 steps): `plugins.run_steps` 扫至行尾仍无闭标签,记 `块未闭合…已跳过` 并 `continue`,勿执行半截块(否则后文当脚本跑).
-30. 改 `.py` 须二进制写|`.py` 在仓库为 LF; `open(p,'w',encoding='utf-8')` 在 Windows 翻 `\n` 为 `\r\n`→整文件成「全部改动」(曾致 1885 行幽灵 diff). 用 `open(p,'w',encoding='utf-8',newline='')` 或 `[IO.File]::WriteAllBytes`; 改毕验 `\r\n`=0 并核 `git diff --stat`. `build-wgime-pure.py` 内嵌模块源码,行尾变须重建 dist,否则 payload 与源码不一致. txt 依各自 blob 行尾(`core.autocrlf=false` 时 git 比字节; 根 `plugins\*.txt`/`tools.txt` 等 blob=LF 而工作区=CRLF 系历史遗留): 先 `git cat-file -p HEAD:<path>` 观 blob 行尾、依之写回,再 `git diff --numstat -- <path>` 验只剩目标行(`--ignore-cr-at-eol` 辅助). 行尾不统一: 根 `plugins\wgtranslate.txt` blob=LF,`release\plugins\wgtranslate.txt` blob=CRLF —— `sync-dist.ps1` 逐字节拷后须依 release 的 blob 再写一次. `build-package.ps1` 非可复现(内嵌 zip 带当前时间戳,源码未改 dist 亦脏,唯 `THIRD_ZIP_B64` 行异): 只改插件等不内嵌之物时,构建后 `git checkout -- wgime-py-pure\dist\wgime-py.py` 退噪,再 `%TEMP%\wgime-dist-sync-check.py` 验 dist 与磁盘逐字节一致. 原文 §D20.
+30. 改 `.py` 须二进制写|`.py` 在仓库为 LF; `open(p,'w',encoding='utf-8')` 在 Windows 翻 `\n` 为 `\r\n`→整文件成「全部改动」(曾致 1885 行幽灵 diff). 用 `open(p,'w',encoding='utf-8',newline='')` 或 `[IO.File]::WriteAllBytes`; 改毕验 `\r\n`=0 并核 `git diff --stat`. `build-wgime-pure.py` 内嵌模块源码,行尾变须重建 dist,否则 payload 与源码不一致. txt 依各自 blob 行尾(`core.autocrlf=false` 时 git 比字节; `shared\plugins\*.txt`/`shared\tools.txt` 等 blob=LF 而工作区=CRLF 系历史遗留): 先 `git cat-file -p HEAD:<path>` 观 blob 行尾、依之写回,再 `git diff --numstat -- <path>` 验只剩目标行(`--ignore-cr-at-eol` 辅助). (历史注: 根 plugins 与 release 行尾曾不统一 —— 2026-12-01 起 release\ 不跟踪,此问题消失). `build-package.ps1` 非可复现(内嵌 zip 带当前时间戳,源码未改 dist 亦脏,唯 `THIRD_ZIP_B64` 行异): 只改插件等不内嵌之物时,构建后 `git checkout -- wgime-py-pure\dist\wgime-py.py` 退噪,再 `%TEMP%\wgime-dist-sync-check.py` 验 dist 与磁盘逐字节一致. 原文 §D20.
 31. config 取值语义以 C# 为准|C# `LoadConfig`(wgime.bat 1663-1747)白名单(`v=="1"||v=="on"||v=="true"`,非法判关)=`showcode`/`keyfix`/`followcaret`/`hideidle`/`trad`/`starton`; 黑名单(`v!="0"&&v!="off"&&v!="false"`,非法判开)=`sentence`/`assoc`. python 逐键照此(`engine.load_config`); python 独有 `cnpunct` 用黑名单. `paste`(on/always→1,off→2,key/unicode→3,余→0)、`shuangpin`(xiaohe/小鹤/flypy→1,ziranma/自然码/zrm→2,ms/微软/mspy→3,余→0)、`mode`(仅 tray 生效)、`fuzzy`(none/off/空→清空; 一对皆解析不出则守缺省)皆与 C# 逐值对齐(275 组用例). 改 `load_config` 后须重建 dist+package. 有意保留: 非法 `hotkey_*`/`key_*` C# 守当前字段、python 回缺省; python 多认单引号 `app =`.
 32. 步骤 DSL(`plugins.py run_steps`/`_run_verb`)对齐 C# `ExecToolStep`|①`confirm` 的 `title=`/`buttons=`/`default=` 须真生效(`_confirm_args(arg, confirm, **msgbox)` —— `msgbox` 是参数,旧漏传致 `buttons=ok` 直接 NameError; `okcancel` 走 OK/Cancel,缺省按钮「否」同 C# `MessageBoxDefaultButton.Button2`),回调签名 `confirm(text, title, buttons, default_no)`,兼容单参数旧回调; ②`kill` 只看首 token(C# `tk[1]`),非整行; ③缺参动词(`run` 无程序名、`reg-set` <4 token、`reg-del` 无键路径)须记一步失败,勿静默成功(C# `tk[n]` 越界抛); ④多行块控制台显示名同 C#: `cmd→[shell]`、`shellx|cmdx→[shellx]`、`powershellx→[psx]`、`powershell|ps→[powershell]`. python 有意保留: 破坏性动词前强确认(§16)、块开标签大小写不敏感、`file-del C:\*` 拒删(C# 会真删 C 盘根). 改 `plugins.py`/`tools.py`/`main.py` 后须重建 dist+package. ⑤`start`(第九十轮加): **只拉起、不等它退出** —— `run`/`shell`/`shellx`/多行块全是 `subprocess.run`(等到超时 120s/300s/86400s 再把子进程**收掉**), `open` 又不能传参数/选解释器/藏窗口, 所以常驻程序(托盘工具/截图器)以前根本启动不了; 两侧同款: python `Popen(parts, stdin/stdout/stderr=DEVNULL, close_fds=True, creationflags=CREATE_NO_WINDOW)`(三流不继承: pythonw 下 `sys.stdout/stderr` 是 None, 子进程会拿到无效句柄; 也不接管道, 免得没人读塞满卡死), C# `Process.Start` + `UseShellExecute=false/CreateNoWindow=true`(分支内**不许**有 `WaitForExit`); 程序名展开 `%VAR%`、参数原样(同 `run`); 缺参/找不到程序都要**带程序名**记一步失败(Windows 的 FileNotFoundError 文本里没有文件名)。**动词表两侧不许漂移**: 回归 `tests\dsl-verbs-test.py`(29 项)把"别名归一(`shellblock↔[shell]`…)后两侧动词集合完全相等"钉死, 还断言 C# start 分支没有 `WaitForExit`。 ⑥路径解析(第九十轮补, 两侧同名同义): 宿主导出 **`%WGIME_DIR%`** = wgime 目录(python `main.py` 紧跟 `APP_DIR` 之后 `os.environ['WGIME_DIR'] = APP_DIR + os.sep`; C# `RunApp` 里 `Environment.SetEnvironmentVariable("WGIME_DIR", BatDir)`; bat/ps1 引导层本来就设了 `WGIME_DIR=%~dp0`/`$PSScriptRoot + '\'`, 都**带尾部分隔符** ⇒ `%WGIME_DIR%tools.txt` 这种不加分隔符的写法才成立, 内部一律先 strip 再 join), 于是 DSL 里可写 `start pythonw.exe -X utf8 "%WGIME_DIR%\plugins\PyShot.py"`; 路径类动词(`open`/`file-del`/`mkdir`, 以及 `run`/`start` 的**程序名**)统一走 `_resolve_path`/`ResolveRel`: 相对路径**先按 wgime 目录找**(目标存在, 或带 `\`/`/` 且父目录存在 —— 通配符 `logs\*.log`、待建 `out\x`), 找不到才原样(沿用旧的按进程 cwd); **纯名字(无分隔符)且 wgime 目录里也没有 ⇒ 一律不动**(别挡 `run notepad`/`start pythonw.exe`/`open https://…` 的 PATH/ShellExecute 解析); 绝对路径与 `C:x` 盘符相对不动; `[shell]`/`[powershell]` 块由 cmd/PowerShell 自己解析路径 **不套**这套; `start` 的**参数**由子进程按继承的 cwd 解析(fire-and-forget 无从知道成没成 ⇒ 要稳就写绝对路径或 `%WGIME_DIR%…`)。回归同上(第 7 节, 43 项, 含"cwd 设在 System32 时相对程序名照样起得来")。
 33. hook 吞键次序(勿提前透传 Shift)|C# `bare = !ModifierDown()`,`ModifierDown()` 只含 Ctrl/Alt/LWin/RWin(wgime.bat 124-130) —— 故组字中 Shift+数字/退格/Esc/回车/空格/PgUp/PgDn/配置翻页键在 C# 亦被吞; 唯 `a-z`、`;`(SemiAsCode)、以词定字 `[`/`]` 显式要求 `!sh`. python `hook._proc` 次序须为: 数字(`COMPOSING`)→`_swallow`(退格/取消/回车/空格/翻页,只求 bare)→`_swallow_pick`(`!sh`)→中文标点(全角映射,表见 §D17)→`if shift: 透传`→裸字母; `_rebuild_swallow` 依此二组建表. 改后跑 hook 判定矩阵(伪造 lParam+`_key_state` 直调 `_proc`; CHANGELOG 第十二轮 89 例,第七十八轮起 24 组常驻 harness)再提交.

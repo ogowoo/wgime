@@ -11,7 +11,7 @@
 # ============================================================
 $ErrorActionPreference = 'Stop'
 $rootDir = $PSScriptRoot | Split-Path -Parent
-$ps1Path = Join-Path $rootDir 'WgIme.ps1'
+$ps1Path = Join-Path $rootDir 'ps1\WgIme.ps1'
 $script:passed = 0; $script:failed = 0
 function T($name, [bool]$ok, [string]$detail = '') {
     if ($ok) { $script:passed++; Write-Host "PASS  $name" -ForegroundColor Green }

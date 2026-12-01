@@ -4,7 +4,7 @@
 # launcher+embedded-dicts full build (which would balloon the bat to ~10MB).
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot | Split-Path -Parent
-$batPath = Join-Path $root 'wgime.bat'
+$batPath = Join-Path $root 'bat\wgime.bat'
 
 $bat = [IO.File]::ReadAllText($batPath, [Text.Encoding]::UTF8)
 $i = $bat.IndexOf("cs = @'")

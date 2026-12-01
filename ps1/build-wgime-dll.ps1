@@ -28,9 +28,11 @@
 param([string]$OutDir)
 $ErrorActionPreference = 'Stop'
 
-$src = Join-Path $PSScriptRoot 'wgime.bat'
+$repo = Split-Path $PSScriptRoot -Parent
+$shared = Join-Path $repo 'shared'
+$src = Join-Path $repo 'bat\wgime.bat'
 if (-not (Test-Path $src)) {
-    throw "wgime.bat not found next to this script: $src`nRestore it from master: git checkout master -- wgime.bat"
+    throw "wgime.bat not found at $src`nRestore it from master: git checkout master -- bat/wgime.bat"
 }
 $outDir = if ($OutDir) { $OutDir } else { Join-Path $env:TEMP 'wgime-dll-out' }
 $outBat = Join-Path $outDir 'WgIme.bat'
@@ -384,7 +386,7 @@ public static class DictMerge {
 
 function Get-ExtFile([string]$name) {
     $fp = Join-Path $outDir $name
-    if (-not (Test-Path $fp)) { $fp = Join-Path $PSScriptRoot $name }   # fallback: repo root (local copies)
+    if (-not (Test-Path $fp)) { $fp = Join-Path $shared $name }   # fallback: shared\ (local copies)
     if (Test-Path $fp) { return [IO.File]::ReadAllText($fp, [Text.Encoding]::UTF8) }
     return $null
 }
@@ -460,10 +462,10 @@ Write-Output ("WgIme.bat written: {0} bytes" -f (Get-Item $outBat).Length)
 # ---- 5) copy the related files into the folder (config / toolbox / plugins;
 #         lt.txt is a personal plugin referencing a local path - skipped) ----
 foreach ($f in @('config.txt', 'tools.txt')) {
-    $fp = Join-Path $PSScriptRoot $f
+    $fp = Join-Path $shared $f
     if (Test-Path $fp) { Copy-Item $fp (Join-Path $outDir $f) -Force }
 }
-$srcPlug = Join-Path $PSScriptRoot 'plugins'
+$srcPlug = Join-Path $shared 'plugins'
 $dstPlug = Join-Path $outDir 'plugins'
 if (Test-Path $srcPlug) {
     New-Item $dstPlug -ItemType Directory -Force | Out-Null
