@@ -41,8 +41,9 @@
 
 - [x] **目录重组**（2026-12-01）：`bat/` `ps1/` `wgime-py-pure/` 三版分目录 + `shared/` 共享构建源 +
       `tools/`；`release/` 与 `ps1/WgIme.ps1` 停止跟踪（构建产物），`.git` 停止继续膨胀
-- [ ] **历史体积清洗（可选，暂缓）**：`.git` 已 ~478MB（历史里的 ps1/码表大文件）；如在意克隆速度，
-      用 `git filter-repo` 重写历史 + force-push（会重写全部 tag，需协调）
+- [x] **历史体积清洗**（2026-12-02）：`git filter-repo` 清掉历史里的 WgIme.ps1/release/wg-all/
+      wgime-dll/根目录码表旧版/wgtray 退役文件；`.git` 478MB → 69MB；全部 SHA 重写 + force-push；
+      备份 `C:\wg\wgime-backup-20261202.git`（确认远端稳定后可删）；其他克隆需重新 clone
 - [ ] **构建可复现**：`build-package.ps1` 内嵌 zip 去时间戳（SOURCE_DATE_EPOCH 或固定 dos时间），
       使 dist 字节级可复现，消除"发了另一个本地构建"的事故面
 - [ ] **构建脚本中文坑**：把"改 .py 只准用显式 UTF-8 API"沉淀为 lint（CI/预提交钩子检查 .ps1 是否含

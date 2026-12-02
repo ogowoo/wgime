@@ -1,5 +1,32 @@
 ---
 
+## 2026-12-02 (第九十六轮: 目录重组 + git 历史清洗; 放弃 TSF; C# 维护冻结)
+
+**三项战略决策落地**（均为分析驱动，详见 `docs/PROJECT-ANALYSIS.md`）：
+
+1. **放弃 TSF 路线**：`wgime-tsf/`（Rust spike，里程碑①②）与 `tests/python-spike/` 删除；
+   两份评估文档加决策注记保留为存档。UIPI/注入兼容由 keyfix/per-app 覆盖兜底。
+2. **C# 版维护冻结**：新特性一律 Python 版先行；bat/ps1 只修 bug（双线保留，因 bat/ps1 是唯一零依赖路径）。
+3. **目录重组**：`bat/` `ps1/` `wgime-py-pure/` 三版分目录 + `shared/`（config/tools/码表/plugins 共享构建源）
+   + `tools/`（sync-dist/vt-scan）；9 个脚本路径同步；`tests/agent.zip`（误入的 M365 实验）删除。
+
+**git 历史清洗**（`git filter-repo`，全量重写 + force-push）：
+
+- 动机：`.git` 已 478MB —— 历史里 `WgIme.ps1`（39MB×N 版，裸量 1.13GB）、`release/` 整目录、
+  `wg-all/`（150MB）、`wgime-dll/`（52MB）、根目录码表 txt 旧版、wgtray 退役文件全是构建产物/死重。
+- 清洗对象：上述全部；**保留** `wgime.bat` 全部历史（项目真史）、`wgime-tsf/`（决策存档）、
+  `wgime-py-pure/dist`（当前仍跟踪的一致性基线）。
+- 结果：**478MB → 69MB**（pack 68.3MiB）；470 → 463 提交（7 个只动构建产物的空提交被剪）；
+  24 个 tag 全部保留（SHA 已重写）；清洗前镜像备份在 `C:\wg\wgime-backup-20261202.git`。
+- **注意**：全部 commit/tag 的 SHA 已变；其他机器上的克隆须重新 clone（或 fetch + reset 到新 master）；
+  GitHub Releases 的资产不受影响（tag 名不变）。
+- 验证：fsck 干净；`tools\sync-dist.ps1` 实跑通过；`pure-state-harness.py` 全绿；改动 PS1 语法解析全过。
+
+**新增文档**：`docs/ARCHITECTURE.md`（跨实现总体架构）、`docs/PROJECT-ANALYSIS.md`（项目分析）、
+`TODO.md`（路线图）。
+
+---
+
 ## 2026-11-20 (第九十五轮: 修"候选条位置记不住" + 发布 v1.2.20)
 
 **用户报**："重启输入法后候选 bar 的位置不会使用退出前的位置"。查证过程与结论见 §D59；抓到**两个真缺陷**：
