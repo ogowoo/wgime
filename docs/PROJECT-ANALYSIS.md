@@ -21,7 +21,7 @@ WgIme 是 Windows 上**免安装、单文件分发的覆盖层中文输入法**�
 |---|---|---|
 | `wgime.bat` | ~145,700 行 / 3.4MB | **C# 源码真身**（`$cs` here-string）+ 引导层 + 瘦 DLL 载荷 + 全单字码表数据块 |
 | `WgIme.ps1` | 38MB | 由 bat 生成（完整 DLL + 码表 trailer），**禁止手改** |
-| `wgime-py-pure/*.py` | ~14,850 行 / 14 个核心模块 | main(3299) / tools(2309) / engine(1817) / win(1719) / voice(1512) / plugins(728) / tray(626) / update(489) / bar(474) / hook(416) / deps / ui / dot / wspy |
+| `wgime-py-pure/*.py` | ~14,850 行 / 14 个核心模块 | main(3299) / tools(2309) / engine(1817) / win(1719) / plugins(728) / tray(626) / update(489) / bar(474) / hook(416) / deps / ui / dot / wspy |
 | Python 插件 `plugins/*.py` | ~16,000 行 / 9 个 | PyShot(11401，上游 ogowoo/pyshot 包装) / pdf / clock / qr / chat / wgtranslate / calc / 示例模板 / _standalone |
 | 测试 | Py 35 个文件 + PS1 19 个脚本 | 单项最大 78 项；状态机 harness 67 项 |
 | 词库资产 | py.txt + wb.txt + ec.txt(65.8万码) + 6万整句词表 + en_50k 词频 | 内嵌单字：拼音 26,719 / 五笔 17,366 |
@@ -67,6 +67,6 @@ WgIme 是一个**完成度高、文档与测试密度罕见**的个人项目：�
 （性能、兼容、学习、插件体系都过了多轮实测）。2026-12-01 的两项战略决策进一步收敛了边界：
 **放弃 TSF 根治路线**（接受覆盖层固有边界为终态）与 **C# 版维护冻结**（Python 为唯一演进主线，
 双线保留是因为 bat/ps1 是唯一零依赖分发路径）。当前的主要增量方向：
-① Python 版独有特性（语音/密码框/deps）的真实环境验证；
+① Python 版独有特性（密码框/deps）的真实环境验证（语音输入已于 2026-12-04 移除）；
 ② 工程加固（构建可复现、CI 化）。
 具体待办分解见根目录 `TODO.md`。

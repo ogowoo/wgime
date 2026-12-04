@@ -1,5 +1,36 @@
 ---
 
+## 2026-12-04 (第九十八轮: 移除语音输入功能; v1.2.21 发布回验全过)
+
+**决策（用户，2026-12-04）**：移除 Python 版独有的**语音输入**功能及全部相关项。C# 版从未有此功能，
+故只动 `wgime-py-pure`。
+
+**删除**：
+- `voice.py`（waveIn 录音/VAD/system·http·whisper·sherpa·cmd·stream 六后端/常驻助手，1512 行）、
+  `voicepack\wgime-stt.py`；6 个语音测试（vad/click/whisper-warm/sherpa-warm/stream-asr/voicepack-sync）
+- `main.py` 整段语音块（-396 行）：`_VOICE`/`VOICE_Q`/`voice_down/up/finish/cancel/commit`/
+  `_voice_click_*`/`_voice_drain`/`_voice_tick`/`toggle_voice`/`_voice_set_on`/`MODE_VOICE=4`/
+  VK_VOICE(UP)/预热/退出清理/托盘 voice api
+- `hook.py`：VK_VOICE(UP)/hotkey_voice/VOICE_ON/VOICE_DOWN/VOICE_MODE 及全部分支
+- `engine.py`：voice_*/stt_* 全部配置键解析（旧 config 里留着这些键只会被忽略，不报错）
+- `tray.py`：语音模式菜单项 + 「语音输入」选项；模式表/图标回 4 模式（构建期内嵌 ICO 11→9）
+- `deps.py`：faster-whisper/sherpa-onnx 两个"只报告"项；`shared/config.txt` 语音配置块（99 行）
+- 文档同步：使用说明（语音章节）、AGENTS（§38 标注已移除、测试清单、托盘菜单描述）、
+  TODO（语音验证项）、ARCHITECTURE/PROJECT-ANALYSIS
+
+**测试适配**：harness 删语音两段（点击落点/流式）；tray-swap 末位模式用例 4→3（词典）；
+deps-test "只报告两项"→空清单。
+
+**验证**：dist 重建（1260.8→1160.3KB，内嵌 ICO 9 个，THIRD-ISOLATION-OK）；
+harness / bar-pos 13 / passfield 56 / tray-swap 42 / deps 50 / dsl 43 / isolation 14 / dot 24 /
+update 36 / undefined-globals 0 —— 全绿。
+
+**v1.2.21 发布回验（昨日发布，今补齐）**：线上三资产 SHA256 与 stage 全同
+（bat 15b5fca0 / ps1 54fe13c2 / python f74169ae）；python 包内层 `wgime-py.py` 与 dist **逐字节一致**；
+body 无 `?`、含资产表；tag = 本地 HEAD `92727b9`。
+
+---
+
 ## 2026-12-03 (第九十七轮: 应用 1.2.20 perf-ux 补丁 + 修两个补丁引入的回归 + 发布 v1.2.21)
 
 **发布 v1.2.21**：预检 `release-assets-check.py` 28/28；tag = 本地 HEAD。C# 版未动（bat/ps1 资产与

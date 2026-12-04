@@ -223,23 +223,7 @@ def load_config(path):
                #   password_uia: 浏览器/Electron/Qt 的密码框不是独立 HWND, Win32 看不出来,
                #                 打开后由**子进程**问 UIA 的 IsPassword (默认开; 关掉就只认原生文本框)
                password_en=True, password_uia=True,
-               voice=False,                    # 语音输入 (第四十七轮): 默认关, 托盘「选项→语音输入」打开
-               voice_engine='system',          # system / http / whisper / sherpa / cmd  (后两个是本地离线)
-        voice_fallback='',              # 第二引擎: 与主引擎**同时开跑, 谁先成功用谁** (第六十六轮); 空=不用
-               voice_auto=False,               # True: 识别完直接上屏; False: 进候选条等空格确认
-               # voice_click 第七十四轮: 待确认时**只进剪贴板 + 提示**, 用户点目标输入框再自动 Ctrl+V
-               # (进程外工具猜不准目标窗口; "点哪儿粘哪儿"把聚焦那一步交回用户。见 AGENTS §D13)
-               voice_click=False,
-               voice_lang='',                  # 系统引擎的识别语言 (如 zh-CN); 空=系统默认
-               voice_silence=1.2,              # 连续静音多少秒自动停 (0=不自动停)
-               voice_max=20,                   # 单次录音上限(秒)
-               stt_url='', stt_key='', stt_model='', stt_lang='', stt_cmd='',   # 后两条后端的配置
-        stt_proxy='',                                 # 空/auto=先代理后直连, direct=直连, 或指定代理 URL
-        stt_retry=3,                                  # 连接层失败时同一条路重试几次 (1~8; 第六十五轮, 坏网络用)
-        stt_timeout=15,                               # 单次尝试超时秒数 (5~60; 代理是黑洞时的等待上限)
-               stt_device='', stt_compute='', stt_python='', stt_prompt='',     # 本地 whisper 后端 (第六十三轮)
-               stt_script='', stt_itn=True, stt_threads=4,                      # 本地 sherpa 后端 (常驻助手)
-               stt_prewarm=True, stt_beam=5,   # 启动后台预热 / beam size (1=贪心最快, 5=默认)
+               # (语音输入已于第九十八轮移除: voice/voice_engine/stt_* 等键不再解析)
                # 自动更新 (第八十五轮, 服务器 = GitHub Releases; 只换单文件 wgime-py.py):
                #   update_auto 启动 +7s 后台查一次(6h 内不重复, 只发托盘提示, 绝不自动重启);
                #   update_repo/update_api 换仓库或自建镜像的 API; update_mirror 给下载 URL 加前缀
@@ -280,51 +264,6 @@ def load_config(path):
                 cfg['trad'] = v in ('1', 'on', 'true')
             elif k == 'trans':
                 cfg['trans'] = v in ('1', 'on', 'true')     # 白名单语义 (同 showcode/trad): 非法值判"关"
-            elif k == 'voice':
-                cfg['voice'] = v in ('1', 'on', 'true')     # 语音输入总开关 (白名单, 非法值判"关")
-            elif k == 'voice_auto':
-                cfg['voice_auto'] = v in ('1', 'on', 'true')    # 识别完直接上屏 (白名单)
-            elif k == 'voice_click':
-                cfg['voice_click'] = v in ('1', 'on', 'true')   # 点击落点 (白名单, 第七十四轮)
-            elif k == 'voice_fallback':
-                cfg['voice_fallback'] = v.strip().lower()   # 第二引擎名; 空=回退关闭
-            elif k == 'voice_engine':
-                cfg['voice_engine'] = (v.strip().lower() or 'system')   # system/http/whisper/cmd
-            elif k == 'voice_lang':
-                cfg['voice_lang'] = v.strip()               # 系统引擎语言, 如 zh-CN
-            elif k in ('voice_silence', 'voice_max'):
-                try:
-                    cfg[k] = float(v)                       # 秒; 非法值保持缺省
-                except ValueError:
-                    pass
-            elif k in ('stt_url', 'stt_key', 'stt_model', 'stt_lang', 'stt_cmd', 'stt_proxy',
-                       'stt_device', 'stt_compute', 'stt_python', 'stt_prompt',
-                       'stt_script'):                       # http / whisper / sherpa / cmd 四个后端的配置
-                cfg[k] = v.strip()
-            elif k == 'stt_prewarm':
-                cfg[k] = v in ('1', 'on', 'true')           # 白名单语义 (同 voice/showcode): 非法值判"关"
-            elif k == 'stt_itn':
-                cfg[k] = v in ('1', 'on', 'true')           # 白名单语义; sherpa 的数字规范化 (三点->3点)
-            elif k == 'stt_threads':
-                try:
-                    cfg[k] = max(1, min(16, int(v)))        # sherpa 建识别器的线程数; 非法值保持缺省
-                except ValueError:
-                    pass
-            elif k == 'stt_beam':
-                try:
-                    cfg[k] = max(1, min(10, int(v)))        # faster-whisper beam size; 非法值保持缺省
-                except ValueError:
-                    pass
-            elif k == 'stt_retry':
-                try:
-                    cfg[k] = max(1, min(8, int(v)))         # 连接层重试次数; 非法值保持缺省
-                except ValueError:
-                    pass
-            elif k == 'stt_timeout':
-                try:
-                    cfg[k] = max(5, min(60, int(v)))        # 单次请求超时(秒)
-                except ValueError:
-                    pass
             elif k == 'update_auto':
                 cfg['update_auto'] = v in ('1', 'on', 'true')    # 白名单 (第八十五轮): 启动后台查一次新版
             elif k in ('update_repo', 'update_api', 'update_mirror'):

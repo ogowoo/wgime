@@ -269,7 +269,7 @@ Shift 轻点一下即重新打开；托盘图标灰色=关、彩色=开。
 **第六十八轮起默认就是固定的**（出厂 config.txt 为 `followcaret = 0`）：候选窗贴屏幕边缘，可用鼠标拖动摆放、位置自动记忆。想让它跟随文本光标，就把 config.txt 改成 `followcaret = 1`，或托盘"选项 → 候选窗跟随光标"勾上（立即生效）。跟随功能的整条实现（独立 Caret Helper 子进程 + UIA 定位）**代码全部保留**，只是默认不启用、默认也不再起那个常驻 helper 子进程。
 C# 版（`wgime.bat` / `WgIme.ps1`）与 Python 版出厂 config.txt 都是 `followcaret = 0`；差别只在"config.txt 完全不写这一行"时的代码缺省：C# 按开、Python 版按关。
 另有 `hideidle = 1`（默认开）：空闲时隐藏候选窗、只在组字时出现；托盘"选项 → 空闲时隐藏候选窗"可切换。
-**状态提示点**（第六十九轮，**默认关**）：鼠标右上方一个 12px 的小圆点，颜色就是输入法状态——灰=未激活、橙=混合、蓝=拼音、紫=五笔、青=词典、绿=语音，录音时是红色。它不抢焦点、鼠标穿透、不进任务栏。
+**状态提示点**（第六十九轮，**默认关**）：鼠标右上方一个 12px 的小圆点，颜色就是输入法状态——灰=未激活、橙=混合、蓝=拼音、紫=五笔、青=词典。它不抢焦点、鼠标穿透、不进任务栏。
 **默认关的原因**：它贴着光标每秒挪 30 次置顶窗口——实测虽然鼠标事件确实穿透（`WindowFromPoint` 命中底下的窗口）、也不盖住光标，但用户反馈"影响到鼠标移动"，于是改成默认不建那个窗口。
 想要"一眼看出输入法开没开"：托盘"选项 → 状态提示点"勾上，或把 `statedot` 改成 `1`。开着时还有个折中：**按住鼠标键（拖动/框选）期间它会自动隐藏**，松开后自己回来。
 
@@ -288,67 +288,6 @@ Windows 文本框、**一个子进程都不起**（关掉那一路后浏览器�
 **Q：在管理员窗口（任务管理器等）里打不出字？**
 WgIme 以普通权限运行时，系统安全机制（UIPI）会拦截它向管理员窗口的任何注入（粘贴也一样）。以管理员身份运行 WgIme 即可在管理员窗口输入；或者复制内容后在目标窗口手动 Ctrl+V。
 
-## 语音输入（第四十七轮，Python 版）
-
-**打开**：托盘「选项 → 语音输入」（总开关，或 config.txt 里 `voice = 1`）；**也可以直接把模式切到「语音模式」**
-（`Ctrl+`` 切到第 5 个，托盘「模式 → 语音模式」）—— 切过去会**顺手把语音功能打开**，不必两处都点。
-默认热键 **Ctrl+Alt+V**。两者的分工：**「语音模式」是用法**（状态灯 + 按键透传 + 轻点常录），
-**「语音输入」是总开关**（关掉它，语音热键立即失效；若当时正处在语音模式会自动切回混合模式）。
-
-- **按住说话**：按住 Ctrl+Alt+V 说话，松开即识别；识别结果进候选条（`1.<文字>`），按**空格/回车/1** 上屏、**Esc** 丢弃。
-  想识别完直接上屏就设 `voice_auto = 1`。
-- **「语音」模式**：`Ctrl+`` 切到第 5 个模式（托盘里叫「**语音模式**」，图标是紫色的「语」）。
-  进入它会**自动打开语音功能**。这个模式**不组字**（按键照常给应用），
-  候选条当状态灯用；在它里面**轻点** Ctrl+Alt+V = 开始常录（**再点一次**结束，说话停顿约 1.2 秒也会自动停）。
-- 状态都显示在候选条第二段：`按住 ctrl+alt+v 说话` / `正在听… (3s) 松开结束` / `识别中…` / `空格上屏 / Esc 丢弃`。
-
-**识别引擎**（`voice_engine`）：
-
-| 值 | 说明 |
-|---|---|
-| `system`（默认） | **系统自带离线引擎**（System.Speech）：零依赖、不联网、不占体积；识别语言由 `voice_lang` 指定（默认 `zh-CN`）。识别率一般（实测中文覆盖约 60%），短句够用。 |
-| `sherpa` | **本地 sherpa-onnx / SenseVoice（首选）**：模型只载一次、**助手进程常驻，之后每句 0.1~0.2 秒**；离线、不要 key、中文准。需要一份"语音包"（`sherpa-onnx` + SenseVoice int8 模型 + 一个支持 `--serve` 的 wrapper），配 `stt_script`（wrapper 路径）/ `stt_lang` / `stt_itn` / `stt_threads` / `stt_python` / `stt_prewarm`。 |
-| `whisper` | **本地 faster-whisper**：模型只载一次、进程常驻，之后**每句 2~5 秒**；离线、不要 key。需要宿主装了 `faster-whisper`，配 `stt_model`（默认 `small`）/ `stt_lang` / `stt_prompt` / `stt_device` / `stt_compute` / `stt_beam` / `stt_python` / `stt_prewarm`。首次要载模型（几秒到几十秒），启动时会在后台先热好。 |
-| `http` | 云端或自建 STT（OpenAI Whisper 兼容的 POST）：配 `stt_url` / `stt_key` / `stt_model` / `stt_lang`，识别率最好但要网络和 key。**网络不稳**时可配 `stt_retry`/`stt_timeout`，或用 `voice_fallback` 让本地引擎与它**同时开跑、谁先成功用谁**。 |
-| `cmd` | 外部命令（如本地 whisper.cpp）：`stt_cmd` 里用 `{wav}` 占位，取 stdout 第一行。离线、中文好，但要自备程序与模型；**每句都新起一个进程**（拿它跑本地 SenseVoice 是 ~1.5 秒/句，走 `sherpa` 的常驻模式是 0.1~0.2 秒）。 |
-
-**本地 sherpa 怎么配**（`voice_engine = sherpa`，本机推荐）：先备好"语音包"（`pip install sherpa-onnx`，
-把 `model.int8.onnx` + `tokens.txt` 放到 wrapper 同级 `models\sense-voice\`），然后
-
-```ini
-voice = 1
-voice_engine = sherpa
-stt_script = C:\Tools\wgime-local-asr\wgime-stt.py
-stt_lang = zh
-stt_itn = 1        ; 1=数字规范化+标点(三点→3点，覆盖 95%)；0=汉字原样、无标点(覆盖 99%+)
-```
-
-**本地 whisper 怎么配**（`voice_engine = whisper`）：宿主先 `pip install faster-whisper`（模型会从 HuggingFace
-缓存里取，本机已有 `small`/`medium` 等就不必再下），然后
-
-```ini
-voice = 1
-voice_engine = whisper
-stt_model = small
-stt_lang = zh
-stt_prompt = 以下是普通话的句子。
-```
-
-`stt_python` 只在"装了库的解释器 ≠ WgIme 用的解释器"时才要填（写那个 `python.exe` 的完整路径）。
-识别在后台线程里跑，**不会卡住打字**；`识别中…` 期间你可以照常输入，结果回来再按空格上屏。
-
-**用中文必须装语音包**（离线引擎按语言包分）：管理员 PowerShell 跑
-`Add-WindowsCapability -Online -Name Language.Speech~~~zh-CN~0.0.1.0`，或 设置→时间和语言→语言和区域→
-中文(简体)→语言选项→语音。没装时按热键会弹气泡告诉你这条命令。
-
-**打不开麦克风**？多半是隐私开关：设置→隐私和安全性→麦克风→**允许桌面应用访问麦克风**（气泡里也会这么说）。
-
-**相关配置键**：`voice`、`hotkey_voice`、`voice_engine`、`voice_fallback`（第二引擎，双引擎赛跑）、`voice_lang`、
-`voice_auto`、`voice_silence`（静音自动停秒数，0=手动）、`voice_max`（单次上限秒）、
-`stt_url`/`stt_key`/`stt_model`/`stt_lang`/`stt_cmd`/`stt_proxy`/`stt_retry`/`stt_timeout`、
-`stt_device`/`stt_compute`/`stt_beam`/`stt_prompt`/`stt_python`（`whisper` 后端）、
-`stt_script`/`stt_itn`/`stt_threads`（`sherpa` 后端）、`stt_prewarm`（两个常驻后端共用的启动预热开关）。
-
 ## 12. 可选依赖：首次启动自检与一键安装（Python 版，第八十二轮）
 
 输入法本体**零依赖**（分发单文件自带要用的纯 Python 包），所以下面这些都是**可选项**：
@@ -364,8 +303,6 @@ stt_prompt = 以下是普通话的句子。
 | `cryptography` | chat 插件的加密会话 | 加密不可用（明文仍可用） | 可以 |
 | `argostranslate` | wgtranslate 离线翻译 | 翻译报错 | 可以（首次用还要下语言包） |
 | `PySide6` | 截图标注插件（PyShot） | 该插件不工作（它会提示你装） | 可以（约 200MB，自己勾选才装） |
-| `faster-whisper` | 语音引擎 `whisper` | 该后端不可用 | **不代装**（几百 MB + 还要模型，见 §D8.2） |
-| `sherpa-onnx` | 语音引擎 `sherpa`（首选） | 该后端不可用 | **不代装**（同上） |
 
 **装到哪**：`%LOCALAPPDATA%\wgime-py\site\pip\`（Store 版 Python 是 `%USERPROFILE%\wgime-py\site\pip\`）——
 **不写系统 site-packages、不污染你的 Python**；卸载就是删这个目录。装完可能要**重启 wgime** 才生效。

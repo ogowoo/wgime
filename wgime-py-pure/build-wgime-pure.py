@@ -28,7 +28,7 @@ for _s in (sys.stdout, sys.stderr):
         pass
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-MODULES = ['win', 'hook', 'bar', 'dot', 'wspy', 'engine', 'plugins', 'ui', 'tools', 'tray', 'voice', 'deps', 'update']
+MODULES = ['win', 'hook', 'bar', 'dot', 'wspy', 'engine', 'plugins', 'ui', 'tools', 'tray', 'deps', 'update']
 # 第六十九轮: 加了 dot (状态提示点) —— 项目模块 10 -> 11 个。
 # 第八十二轮: 加 deps (可选依赖自检); 第八十五轮: 加 update (GitHub Releases 自动更新) -> 13 个。
 OUT = os.path.join(BASE, 'dist', 'wgime-py.py')
@@ -79,7 +79,6 @@ _THIRD_SKIP = {
     'psutil': 'C 扩展(_psutil_windows.pyd) —— plugins.py 里是可选路径, 缺了就回退 wmic',
     'cryptography': 'C 扩展(_rust.pyd) —— chat 插件加密 + pypdf 打开 **AES 加密 PDF** 的可选能力, '
                     '缺了给明确提示(见 plugins/chat.py 与 plugins/pdf.py; PDF 的 RC4 老加密有纯 Python 回退, 仍可用)',
-    'faster-whisper': 'C 扩展(ctranslate2) + 模型文件 —— 只有 voice_engine=whisper 才要, 由用户自己装',
     'argostranslate': 'C/纯 Python 混合 + 语言模型 —— wgtranslate 插件的可选离线翻译, 由用户自己装',
 }
 

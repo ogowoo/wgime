@@ -34,7 +34,7 @@ WgIme 是一个**免安装、免注册、单文件分发的覆盖层（overlay�
         │  词典数据层                 │              │  扩展层                     │
         │  内嵌码表+目录txt+导入+用户词 │              │  应用启动器/工具箱/插件/     │
         │  +词频/联想/二进制缓存        │              │  内置工具(剪贴板/便签/取色/  │
-        │                            │              │  网络工具/计算器) + 语音输入  │
+        │                            │              │  网络工具/计算器)            │
         └────────────────────────────┘              └────────────────────────────┘
 
         （TSF 系统级输入法路线已于 2026-12-01 放弃，spike 代码已删，见 §5）
@@ -46,7 +46,7 @@ WgIme 是一个**免安装、免注册、单文件分发的覆盖层（overlay�
 |---|---|---|---|---|
 | `wgime.bat` | cmd→PowerShell 5.1 引导 | .NET Framework 4.x | 内嵌 C# 源码 + **瘦 DLL**（纯 WordBoard，~550KB）+ `###WGIME_DATA###` 码表数据块；首选加载 DLL，失败回退内存编译 | 双击即用；杀软对"内嵌源码+内存编译"误报面较大 |
 | `WgIme.ps1` | `powershell -File` | .NET Framework 4.x | 内嵌 base64 **完整 DLL**（含码表常量 + WgImeLauncher + deflate trailer，~28MB）；命令行无 `Add-Type`/`.dll` 明文 | 规避 EDR 对"隐藏 PowerShell 加载 DLL"命令行的告警（公司机） |
-| `wgime-py.py` | Python 3.12+ | CPython 标准库 ctypes + tkinter | 单文件内嵌全部模块源码 + 第三方包 zip（pystray/pypdf/six），运行时解到 `%LOCALAPPDATA%\wgime-py\site` 后 zipimport | 零 .NET、零 pip 依赖；功能与 C# 对齐且部分更优（词频三因子、语音、密码框自动英文等） |
+| `wgime-py.py` | Python 3.12+ | CPython 标准库 ctypes + tkinter | 单文件内嵌全部模块源码 + 第三方包 zip（pystray/pypdf/six），运行时解到 `%LOCALAPPDATA%\wgime-py\site` 后 zipimport | 零 .NET、零 pip 依赖；功能与 C# 对齐且部分更优（词频三因子、密码框自动英文等；语音输入已于 2026-12-04 移除） |
 
 两版 C# 共用同一份 C# 源码（真身在 `wgime.bat` 的 `$cs` here-string），由 `TrayMode` 静态标志区分运行模式；
 Python 版由 `main.is_tray_mode()` 分支同样处理。
@@ -62,7 +62,7 @@ Python 版由 `main.is_tray_mode()` 分支同样处理。
 事件队列 ──（钩子线程只入队，主线程 poll 消费；LLKHF_INJECTED 自注入放行防回环）
    ▼
 状态机 / 键分派                                 [C#: WordBoard / Py: main.handle()]
-   │  模式机: 0混合 1拼音 2五笔 3词典 (+4语音 Py 独有)
+   │  模式机: 0混合 1拼音 2五笔 3词典
    │  吞键次序: 数字选词 → 退格/取消/回车/空格/翻页 → 以词定字 → 全角标点 → Shift透传 → 裸字母入码
    ▼
 候选管线                                       [C#: ShowCharatar / Py: engine.candidates + main.refresh]
@@ -112,7 +112,7 @@ Python 版由 `main.is_tray_mode()` 分支同样处理。
 ### 2.4 配置与扩展体系
 
 - **config.txt**（`键 = 值`）：模式/开关（白名单/黑名单两套取值语义，与 C# 逐键对齐）/双拼/模糊音/
-  自定义短语/应用启动器 `app = 码 名称 命令`/全部快捷键 `hotkey_*`/`key_*`/语音后端 `voice_*`。
+  自定义短语/应用启动器 `app = 码 名称 命令`/全部快捷键 `hotkey_*`/`key_*`。
 - **tools.txt**：多标签工具箱 DSL —— `[tab]`/`[cols]`/`[按钮]` + 步骤动词
   （`msg/confirm/run/start/shell/shellx/open/kill/wait/reg-set/reg-del/file-del/mkdir`）+
   多行块 `[shell]/[powershell]/[shellx]/[psx]`（及 cmd 别名）。

@@ -472,7 +472,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File rebuild.ps1
 | 装到 `DATA_DIR\site\pip`（`pip install --target`）+ 挂 `sys.path` | 不污染用户 Python；绕开 Store Python 的 `%LOCALAPPDATA%` 虚拟化；与内嵌 zip（`site/thirdparty.zip`）同址；卸载＝删目录。**不用 `--user`、不写系统 site-packages** |
 | 首启**只问一次**（默认「否」），状态存 `DATA_DIR\deps-state.txt` | 不做"每次启动都弹"的骚扰；重跑走启动编码 `deps`/`yilai` |
 | 探测/安装都在**后台线程**；失败只记日志 + 气泡 | §40⑤：pythonw 下裸线程异常无声；卡主线程＝打字停摆 |
-| 语音大件（`faster-whisper`/`sherpa-onnx`）只**报告**不代装 | 几百 MB 且要另外准备模型（§D8.2），代装等于替用户做错决定 |
+| （语音输入已于第九十八轮移除，`faster-whisper`/`sherpa-onnx` 随之出清单） | — |
 
 **接线**（`main.py`）：启动链上 `root.after(2000, _deferred_depcheck)`，排在 poll(8ms) / 插件(30ms) /
 托盘(150ms) / tools(600ms) 之后；**`deps.ensure_site_on_path(DATA_DIR)` 必须在 30ms 的插件装载之前**执行，

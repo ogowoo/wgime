@@ -101,13 +101,12 @@ def L(zh, en):
     return zh if _ZH else en
 
 
-MODE_NAMES = ('混合', '拼音', '五笔', '词典', '语音')
-MODE_EN = ('Mixed', 'Pinyin', 'Wubi', 'Dict', 'Voice')
-# 第四十九轮: 模式子菜单里叫「语音模式」, 跟选项里的「语音输入(总开关)」区分开 (两个都叫"语音"用户会混)
-MODE_MENU = ('混合', '拼音', '五笔', '词典', '语音模式')
-# C# 同款渲染: 圆角方形 + 模式汉字镂空 + Win11 强调色 (中/拼/五/译/语)
-MODE_CHARS = ('中', '拼', '五', '译', '语')
-MODE_COLORS = ((0, 120, 212), (0, 183, 195), (202, 80, 16), (136, 23, 152), (16, 124, 16))
+MODE_NAMES = ('混合', '拼音', '五笔', '词典')
+MODE_EN = ('Mixed', 'Pinyin', 'Wubi', 'Dict')
+MODE_MENU = ('混合', '拼音', '五笔', '词典')
+# C# 同款渲染: 圆角方形 + 模式汉字镂空 + Win11 强调色 (中/拼/五/译)
+MODE_CHARS = ('中', '拼', '五', '译')
+MODE_COLORS = ((0, 120, 212), (0, 183, 195), (202, 80, 16), (136, 23, 152))
 OFF_COLOR = (190, 185, 179)
 
 # 托盘回调 (pystray 线程) 不能直接碰 tkinter —— 入队, 主线程 poll 里执行
@@ -188,8 +187,6 @@ class Tray:
         icons = _embedded_icons()
         if not icons:
             return None
-        # 第五十一轮: 原来是 `% 4` —— 模式表有 5 项(混合/拼音/五笔/词典/语音), 模式 4 会退化成 0,
-        # 于是「语音模式」的托盘图标与「混合」一模一样(构建脚本按 5 个模式预渲的 '4a'/'4i' 白占体积)。
         key = 'tool' if self._runmode() == 'tray' else '%d%s' % (int(mode) % len(MODE_CHARS), 'a' if active else 'i')
         b64 = icons.get(key) or icons.get('0a')
         if not b64:
@@ -414,10 +411,6 @@ class Tray:
             # 选项
             pystray.MenuItem(L('选项', 'Options'),
                              pystray.Menu(
-                                 pystray.MenuItem(L('语音输入 (总开关, Ctrl+Alt+V 按住说话)',
-                                                    'Voice input (master switch, hold Ctrl+Alt+V)'),
-                                                  self._on(self.api['toggle_voice']),
-                                                  checked=lambda _it: self.api['get_voice']()),
                                  pystray.MenuItem(L('繁体输出  (Ctrl+Shift+F)', 'Trad output  (Ctrl+Shift+F)'),
                                                   self._on(self.api['trad']),
                                                   checked=lambda _it: self.api['get_trad']()),

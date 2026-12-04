@@ -89,7 +89,7 @@ def main():
         check('SPECS: 必填字段齐',
               all(all(k in s for k in ('key', 'mod', 'pkg', 'label', 'why', 'inst')) for s in deps.SPECS))
         manual = sorted(s['key'] for s in deps.SPECS if not s['inst'])
-        check('SPECS: 只报告的是语音两项', manual == ['faster_whisper', 'sherpa_onnx'], repr(manual))
+        check('SPECS: 没有"只报告"项 (语音已移除)', manual == [], repr(manual))
         check('SPECS: 可装项含 psutil/cryptography/argostranslate/PySide6',
               {'psutil', 'cryptography', 'argostranslate', 'PySide6'} <=
               {s['key'] for s in deps.SPECS if s['inst']})
@@ -100,17 +100,14 @@ def main():
         by = {i['key']: i for i in items}
         check('probe: 有 = present', by['pypdf']['present'] and not by['pypdf']['missing'])
         check('probe: 无 = missing', by['cryptography']['missing'] and not by['cryptography']['present'])
-        check('probe: 保留 inst 字段', by['argostranslate']['inst'] is True
-              and by['sherpa_onnx']['inst'] is False)
+        check('probe: 保留 inst 字段', by['argostranslate']['inst'] is True)
         check('probe: 长度 = 清单长度', len(items) == len(deps.SPECS))
         check('installable(): 只含可装且缺的',
               sorted(deps.installable(items)) == ['PySide6', 'argostranslate', 'cryptography'],
               repr(deps.installable(items)))
-        check('report_only(): 语音两项', sorted(i['key'] for i in deps.report_only(items)) ==
-              ['faster_whisper', 'sherpa_onnx'])
+        check('report_only(): 空 (语音已移除)', sorted(i['key'] for i in deps.report_only(items)) == [])
         rep = deps.text_report(items)
         check('text_report: 含缺项名与 pip 包', ('argostranslate' in rep) and ('聊天加密' in rep))
-        check('text_report: 语音标为「只报告」', '只报告' in rep)
         check('text_report: 不含已装的 pypdf', 'PDF 工具' not in rep)
 
         def boom_finder(mod):

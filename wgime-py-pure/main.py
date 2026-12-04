@@ -573,8 +573,6 @@ def apply_config():
     engine.assoc_enabled = CFG.get('assoc', True)   # config assoc=0 / 托盘关闭: 不学习也不显示联想 (对齐 C# AssocEnabled)
     hook.set_punct(CFG.get('cnpunct', True))   # 全角标点开关同步给钩子线程
     hook.configure(CFG.get('hotkeys'), CFG.get('ckeys'))   # hotkey_* / key_* -> 钩子线程 (对齐 C# LoadConfig)
-    hook.VOICE_ON[0] = bool(CFG.get('voice'))              # 语音功能开着时热键/松键才吞 (第四十七轮)
-    hook.VOICE_MODE[0] = (ime.mode == MODE_VOICE)
     # 密码框检测 (第九十二轮): 开关 + 装探测函数给钩子线程 (config password_en / password_uia)
     hook.PF_EN[0] = bool(CFG.get('password_en', True))
     hook.PF_PROBE[0] = win.password_context
@@ -641,9 +639,8 @@ def open_data_dir():
 
 VK = dict(F8=0x77, SPACE=0x20, BACK=0x08, ESC=0x1B, ENTER=0x0D, MINUS=0xBD, EQUALS=0xBB,
           LBRACKET=0xDB, RBRACKET=0xDD, TAP=0xF8, MODE=0xF9, TRAD=0xFA, MAKEWORD=0xFB, SEMI=0xBA, QUIT=0xFC,
-          PUNCT=0xFD, VOICE=0xF6, VOICE_UP=0xF7, PF=0xF5, CLEAR_ASSOC=0xF4)
-MODE_NAMES = ('混合', '拼音', '五笔', '词典', '语音')
-MODE_VOICE = 4                     # 「语音」模式: 不组字 (按键透传), 候选条显示录音/识别状态 (第四十七轮)
+          PUNCT=0xFD, PF=0xF5, CLEAR_ASSOC=0xF4)
+MODE_NAMES = ('混合', '拼音', '五笔', '词典')
 
 
 # 中文标点映射 (标准输入法全角逻辑, 第七十八轮补全; vk | 0x200 = Shift 按住, hook 编码)
@@ -769,7 +766,7 @@ def _dot_tick():
         _DOT_AT[0] = None
         d.hide()
         return
-    color = _dotmod.dot_color(ime.active, ime.mode, _VOICE.get('rec') is not None)
+    color = _dotmod.dot_color(ime.active, ime.mode, False)
     if _DOT_AT[0] == p and d.is_shown() and d.color() == color:
         return                      # 光标没动、状态也没变 -> 什么都不用做
     _DOT_AT[0] = p
@@ -781,16 +778,9 @@ def _dot_tick():
 
 
 def _set_mode_from_tray(m):
-    """托盘「模式」子菜单: 切模式 (钳一下防越界) —— 且切到「语音」时**顺手打开语音功能**.
-
-    第五十一轮: 第四十九轮只给 Ctrl+` 那条路径补了 `_voice_set_on(True)`, 托盘这条入口漏了 ->
-    从托盘切到「语音模式」后候选条写着"按住 ctrl+alt+v 说话", 但热键被 VOICE_ON 门控透传,
-    按了毫无反应(用户报过的原症状)。
-    """
-    ime.mode = int(m) % 5
+    """托盘「模式」子菜单: 切模式 (钳一下防越界)."""
+    ime.mode = int(m) % len(MODE_NAMES)
     reset()
-    if ime.mode == MODE_VOICE:
-        _voice_set_on(True, why='tray-mode')
     show_page()
 
 
@@ -800,9 +790,6 @@ def _tray_api():
     return {
         'toggle': lambda: set_active(not ime.active),
         'set_mode': lambda m: _set_mode_from_tray(m),   # 5 模式: 钳一下防越界 (+ 切语音模式时开语音)
-        'toggle_voice': lambda: toggle_voice(),                   # 「语音输入」开关 (第四十七轮)
-        'get_voice': lambda: CFG.get('voice', False),
-        'voice_state': lambda: _voice_state_text(),
         'trad': lambda: toggle_trad(),
         'get_trad': lambda: bool(ime.trad),           # 托盘「繁体输出」勾选态 (对齐 C# miTrad.Checked = Trad)
         'quit': lambda: quit_app(),
@@ -996,22 +983,6 @@ def _caret_follow():
 # ---------- 显示 ----------
 def show_page():
     follow = _caret_follow()      # 第六十八轮: 默认 0 (冻结); 打开时照旧跟随
-    # 语音 (第四十七轮): ① 待确认结果 -> 占一行候选, 空格上屏 / Esc 丢弃;
-    # ② 正在录/识别中/语音模式 -> 候选条当状态指示用 (显示"按住说话/正在听…")
-    if _VOICE['text'] is not None and not _VOICE['busy']:
-        if _VOICE['click']:
-            # 点击落点: 文本已在剪贴板, 只等用户点目标输入框
-            bar.show('[语音|开] ', '点目标输入框粘贴 / Esc 放弃', [_VOICE['text']], 0, 0, 1, follow)
-        else:
-            bar.show('[语音|开] ', '空格上屏 / Esc 丢弃', [_VOICE['text']], 0, 0, 1, follow)
-        return
-    if _VOICE['partial'] is not None and _VOICE['busy']:
-        # 流式后端: 边说边出 (第七十五轮)
-        bar.show('[语音|开] ', '识别中… (实时)', [_VOICE['partial']], 0, 0, 1, follow)
-        return
-    if _VOICE['busy'] or _VOICE['rec'] is not None or ime.mode == MODE_VOICE:
-        bar.show('[语音|开] ', _voice_state_text(), [], 0, 0, 1, follow)
-        return
     header = '[%s|开] ' % MODE_NAMES[ime.mode] + ('繁 ' if ime.trad else '')   # 对齐 C#: [模式|开] 头
     page_c = ime.cands[ime.page * 9:(ime.page + 1) * 9]
     total = (len(ime.cands) + 8) // 9
@@ -1064,21 +1035,10 @@ def _cand_variants(w):
 
 
 def refresh():
-    # 语音模式 (第四十七轮): 不组字 —— 缓冲区永远为空, 候选条交给 show_page 画录音/识别状态
-    if ime.mode == MODE_VOICE:
-        ime.buf = ''
-        ime.cands = []
-        hook.COMPOSING[0] = _VOICE['text'] is not None
-        hook.VOICE_MODE[0] = True
-        show_page()
-        return
     ime.page = 0
     ime.sel = 0
     if not ime.buf:
-        if _VOICE['rec'] is not None or _VOICE['busy']:
-            show_page()                    # 录音/识别中: 候选条当状态指示用 (第四十七轮)
-        else:
-            bar.hide()
+        bar.hide()
         return
     # 安全复位 (对齐 C# ShowCharatar 顶部): 离开 vf 或开了双拼 -> 退出符号面板状态
     if ime.sym_cat and ime.buf != 'vf':
@@ -1130,7 +1090,7 @@ def refresh():
         cands.insert(0, ph)
     ime.cands = cands
     hook.COMPOSING[0] = bool(ime.buf or ime.assoc_showing or ime.sym_cat)
-    hook.ASSOC_ONLY[0] = bool(ime.assoc_showing and not ime.buf and not ime.sym_cat and _VOICE.get('text') is None)
+    hook.ASSOC_ONLY[0] = bool(ime.assoc_showing and not ime.buf and not ime.sym_cat)
     _dfn('refresh buf=%s cands=%s' % (ime.buf, [repr(c) for c in cands[:4]]))
     # 五笔唯一四码自动上屏; 但首位是启动器候选时不自动上屏 (对齐 C# !appSet.Contains(cands[0]): 否则会变成自动启动程序)
     if (ime.mode == 2 and exact_wubi and not extendable and len(ime.buf) >= 4 and cands
@@ -1161,360 +1121,7 @@ def reset():
     ime.app_cand = None
     _last_learn = None
     hook.COMPOSING[0] = False
-    hook.VOICE_MODE[0] = (ime.mode == MODE_VOICE)      # 语音模式: 钩子按键透传 (第四十七轮)
     bar.hide()
-
-
-# ---------- 语音输入 (第四十七轮) ----------
-# 录音在 voice.py (winmm 纯 ctypes); 识别三条后端 (系统离线引擎/HTTP/外部命令) 也在那里。
-# 这里只负责: 热键、状态显示、结果进候选条(空格确认)或直接上屏。**识别走后台线程**, 主线程不卡。
-_VOICE = {'rec': None, 't0': 0.0, 'toggle': False, 'busy': False, 'text': None, 'mod': None,
-          'click': False,   # 第七十四轮: 语音"点击落点"等待态 (见 _voice_click_arm)
-          'partial': None}  # 第七十五轮: 流式识别的**实时文本** (边说边出)
-VOICE_Q = queue.Queue()
-_VOICE_TICK = [0.0]        # 上次给"正在听…(Ns)"续秒的时间 (见 _voice_tick)
-_VOICE_SEQ = [0]           # 录音文件序号 (每次一把独立文件名, 见 voice_finish; 第六十三轮)
-
-
-def _voice_tick(now=None):
-    """录音中给候选条的秒数续命 (poll 里 ~4Hz 调用)。
-
-    第五十八轮: 以前录音期间**没有任何东西重画候选条** —— 条上那句 "正在听… (0s) 松开结束" 是
-    按下那一刻的字符串, 秒数永远不动。用户看到"一直是 0s"就以为没在收音(其实录着), 也没法判断
-    到底该什么时候松手。这里让秒数真的走起来 (show_page 是幂等的纯界面重画)。
-    """
-    if _VOICE['rec'] is None:
-        return False
-    now = time.time() if now is None else now
-    if now - _VOICE_TICK[0] < 0.25:
-        return False
-    _VOICE_TICK[0] = now
-    try:
-        show_page()
-    except Exception:
-        pass
-    return True
-
-
-def _voicemod():
-    """懒装载 voice.py (dist 里是懒模块: 不开语音就完全不付它的代价)."""
-    if _VOICE['mod'] is None:
-        import voice as _v
-        _VOICE['mod'] = _v
-    return _VOICE['mod']
-
-
-def _voice_hotkey_text():
-    try:
-        return (CFG.get('hotkeys') or {}).get('voice') or 'ctrl+alt+v'
-    except Exception:
-        return 'ctrl+alt+v'
-
-
-def _voice_state_text():
-    """候选条第二段 / 托盘用的状态文本."""
-    r = _VOICE['rec']
-    if r is not None:                       # 正在录优先显示 (识别上一句的同时又开始录下一句)
-        if _VOICE['toggle']:
-            return '正在听… (%ds) 再按一次结束' % (r.elapsed_ms() // 1000)
-        return '正在听… (%ds) 松开结束' % (r.elapsed_ms() // 1000)
-    if _VOICE['busy']:
-        return '识别中…'
-    if _VOICE['text'] is not None:
-        return '空格上屏 / Esc 丢弃'
-    return '按住 %s 说话' % _voice_hotkey_text()
-
-
-def _voice_ok():
-    """能不能用; 不能就提示一次并返回 False."""
-    if not CFG.get('voice'):
-        _notify('语音输入', '语音输入没打开: 托盘「选项 → 语音输入」或 config.txt 里 voice = 1')
-        return False
-    if not _voicemod().available():
-        _notify('语音输入', '找不到麦克风 (或系统不让桌面应用访问麦克风)')
-        return False
-    return True
-
-
-def voice_down():
-    """热键按下: 开始录音; 已经在录 (语音模式里点一下开始的那种) 就收尾识别."""
-    if _VOICE['rec'] is not None:
-        voice_finish()                      # 第二次点 = 结束并识别
-        return
-    if not _voice_ok():
-        return
-    v = _voicemod()
-    try:
-        v.warm(CFG)                         # 本地 whisper: 按下就开始载模型, 与"说话"这段时间重叠
-    except Exception as e:                  # (第六十三轮; 非 whisper 引擎是空操作)
-        _dfn('voice: warm failed: %r' % (e,))
-    rec = v.Recorder(silence=float(CFG.get('voice_silence', 1.2) or 0),
-                     max_ms=int(float(CFG.get('voice_max', 20) or 20) * 1000),
-                     on_auto_stop=lambda: VOICE_Q.put(('auto',)))
-    if not rec.start():
-        _dfn_always('voice: start failed: %s' % (rec.err,))
-        _notify('语音输入', rec.err or '录音打不开')
-        return
-    _VOICE['rec'] = rec
-    _VOICE['t0'] = time.time()
-    _VOICE_TICK[0] = 0.0                    # 立刻画一次 "正在听… (0s)" (见 _voice_tick)
-    _VOICE['toggle'] = False
-    _VOICE['text'] = None
-    _VOICE['partial'] = None            # 新录一句: 上一句的实时文本作废 (第七十五轮)
-    _voice_click_disarm()               # 新录一句: 上一句的"点击落点"等待态作废 (顺带收钩)
-    hook.COMPOSING[0] = False
-    _dfn('voice: recording (engine=%s lang=%s silence=%s)'
-         % (CFG.get('voice_engine'), CFG.get('voice_lang'), CFG.get('voice_silence')))
-    show_page()
-
-
-def voice_up():
-    """热键松开: 语音模式里"轻点"= 改成常录(再点结束), 否则松开即结束."""
-    rec = _VOICE['rec']
-    if rec is None:
-        return
-    if ime.mode == MODE_VOICE and (time.time() - _VOICE['t0']) < 0.35 and not _VOICE['toggle']:
-        _VOICE['toggle'] = True             # 点一下开始, 静音自动停 / 再点一次结束
-        _dfn('voice: toggle mode (keep recording)')
-        show_page()
-        return
-    voice_finish()
-
-
-def voice_finish():
-    """停止录音 -> 写 WAV -> 后台识别 -> 结果经 VOICE_Q 回主线程."""
-    rec = _VOICE['rec']
-    if rec is None:
-        return
-    _VOICE['rec'] = None
-    ms = rec.elapsed_ms()
-    spoke = bool(getattr(rec, 'spoke', True))
-    pcm = rec.stop()
-    if not pcm:
-        # 第五十八轮: 设备在、也打开成功, 却**一个字节都没回调** —— 以前只写 debug 日志后静默丢弃,
-        # 用户只看到"按了没反应"。现在明确报出来 (静音/被独占/选错设备)。
-        _dfn_always('voice: NO AUDIO DATA (%dms) - device busy/muted?' % ms)
-        _notify('语音输入', '没收到任何音频数据 (麦克风被静音、被别的程序独占, 或选错了输入设备)')
-        show_page()
-        return
-    if ms < 400:
-        _dfn('voice: too short (%dms) - dropped' % ms)
-        show_page()
-        return
-    if not spoke:
-        # 有数据但音量一直压着阈值: 报一个能判断的数值, 而不是干巴巴一句"没听到说话声"。
-        # 峰值 == 0 说明设备给的是**纯数字静音** -> 是"麦克风被静音/选错设备", 不是"说话太轻"。
-        try:
-            pk = _voicemod().peak(pcm)
-            lvl = _voicemod()._rms(pcm)
-        except Exception:
-            pk = lvl = -1
-        _dfn('voice: no speech detected (%dms, peak=%s rms=%s) - dropped' % (ms, pk, lvl))
-        if pk == 0:
-            _dfn_always('voice: MIC IS DIGITALLY SILENT (%dms, all-zero pcm)' % ms)
-            _notify('语音输入', '麦克风给的是纯静音 (%.1fs 全 0): 输入设备被静音或者选错了设备 '
-                                '(右键任务栏音量 → 声音设置 → 输入)' % (ms / 1000.0,))
-        else:
-            _notify('语音输入', '没听到说话声 (录了 %.1fs, 峰值≈%s 音量≈%s；一直这样就把麦克风音量调大, '
-                                '或换个输入设备)' % (ms / 1000.0, pk, lvl))
-        show_page()
-        return
-    v = _voicemod()
-    # 每次一个独立文件名 (第六十三轮): 常驻 whisper 助手是**过几秒**才去读这个 wav 的, 用固定名会让
-    # "上一句还在识别、这一句又录完"把文件覆盖掉 —— 结果是上一句识别出**这一句**的内容(张冠李戴,
-    # 而且只会偶尔发生, 很难查)。所以按 序号 命名, 识别完各自删各自的。
-    _VOICE_SEQ[0] += 1
-    path = os.path.join(DATA_DIR, 'runtime', 'voice-%d-%d.wav' % (os.getpid(), _VOICE_SEQ[0]))
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        v.write_wav(path, pcm)
-    except Exception as e:
-        _notify('语音输入', '录音存盘失败: %r' % (e,))
-        show_page()
-        return
-    _VOICE['busy'] = True
-    _dfn('voice: recorded %dms -> recognize via %s' % (ms, CFG.get('voice_engine')))
-    show_page()
-
-    def _work():
-        try:
-            text, err = v.recognize(path, CFG, on_delta=lambda s: VOICE_Q.put(('partial', s)))
-        except Exception as e:
-            text, err = None, '识别异常: %r' % (e,)
-        VOICE_Q.put(('done', text, err, path))
-
-    threading.Thread(target=_work, name='wgime-voice-recog', daemon=True).start()
-
-
-def voice_cancel():
-    """丢弃待确认结果 / 取消正在录的这一次."""
-    if _VOICE['rec'] is not None:
-        try:
-            _VOICE['rec'].stop()
-        except Exception:
-            pass
-        _VOICE['rec'] = None
-    _VOICE['text'] = None
-    _voice_click_disarm()               # Esc/切模式取消: 收钩 (别让全局鼠标钩子挂着)
-    hook.COMPOSING[0] = False
-    show_page()
-
-
-def voice_commit():
-    """待确认结果上屏: 走现有 inject (剪贴板/keyfix/UIPI 全兼容); **不进词频学习/联想**."""
-    text = _VOICE['text']
-    _VOICE['text'] = None
-    if text:
-        inject(text)
-        _dfn('voice: commit %r' % text)
-    hook.COMPOSING[0] = False
-    show_page()
-
-
-
-def _voice_click_arm(text):
-    """进入"点击落点"等待态: 文本已在剪贴板, 等用户点目标输入框 (见 _voice_drain 调用处).
-
-    为什么要落剪贴板: ① 用户随时可以自己 Ctrl+V; ② 命中后我们发的也是粘贴, 内容一致。
-    """
-    _VOICE['click'] = True
-    try:
-        win.clipboard_set(text)
-    except Exception as e:
-        _dfn('voice: clipboard_set failed: %r' % (e,))
-        _VOICE['click'] = False
-        return
-    _dfn_always('voice: click-to-paste armed (%d chars, 已进剪贴板)' % len(text))
-
-    def _hit():
-        try:
-            root.after(0, _voice_click_hit)
-        except Exception:
-            pass
-    try:
-        win.click_watch_start(_hit)
-    except Exception as e:
-        _dfn('voice: click watch failed: %r (降级为空格确认)' % (e,))
-
-
-def _voice_click_hit():
-    """钩子回调 (已 marshal 回主线程): 目标窗口刚被点中 -> 稍等一下再粘贴."""
-    if not _VOICE['click']:
-        return
-    win.click_watch_stop()
-    _dfn('voice: click-to-paste hit (150ms 后粘贴)')
-    try:
-        root.after(150, _voice_click_paste)     # 让这一下点击(mouseup/焦点切换)先走完
-    except Exception:
-        _voice_click_paste()
-
-
-def _voice_click_paste():
-    """真正粘贴 (走现有 inject: 剪贴板/keyfix/UIPI 全兼容), 并退出等待态."""
-    if not _VOICE['click']:
-        return
-    text = _VOICE['text']
-    _VOICE['click'] = False
-    _VOICE['text'] = None
-    hook.COMPOSING[0] = False
-    if text:
-        inject(text)
-        _dfn('voice: click-to-paste commit %r' % text)
-    show_page()
-
-
-def _voice_click_disarm():
-    """退出等待态 (取消/重新录音/退出/切模式): **必须收钩**, 别让全局鼠标钩子挂在那儿."""
-    _VOICE['click'] = False
-    try:
-        win.click_watch_stop()
-    except Exception:
-        pass
-
-
-def _voice_drain():
-    """主线程 (poll 里) 收识别结果与 VAD 自动停请求."""
-    while True:
-        try:
-            item = VOICE_Q.get_nowait()
-        except queue.Empty:
-            break
-        if item[0] == 'auto':
-            if _VOICE['rec'] is not None:
-                _dfn('voice: auto-stop (silence or max duration)')
-                voice_finish()
-            continue
-        if item[0] == 'partial':
-            # 流式后端: 增量文本 (第七十五轮) —— 只更新界面, 不碰状态机
-            _VOICE['partial'] = item[1] if len(item) > 1 else None
-            show_page()
-            continue
-        _kind, text, err, wav = (list(item) + [None, None, None])[:4]
-        _VOICE['busy'] = False
-        _VOICE['partial'] = None        # 定稿: 实时文本让位给最终结果 (第七十五轮)
-        # 删这一次的 wav; 顺带清掉旧版本遗留的固定名 voice-last.wav (升级后第一次用语音时清掉)
-        for _p in (wav, os.path.join(DATA_DIR, 'runtime', 'voice-last.wav')):
-            if not _p:
-                continue
-            try:
-                os.remove(_p)
-            except OSError:
-                pass
-        if err:
-            _dfn_always('voice: recognize failed: %s' % err)
-            _notify('语音输入', err)
-        elif not text:
-            _notify('语音输入', '没听清, 再说一次?')
-        else:
-            _dfn_always('voice: recognized %r' % text)
-            if CFG.get('voice_auto') or not ime.active:
-                inject(text)                # 自动上屏 (输入法没激活时直接打进当前窗口)
-            else:
-                _VOICE['text'] = text
-                hook.COMPOSING[0] = True    # 让空格/数字/Esc 被钩子吞进输入法 (同组字中的候选键)
-                if CFG.get('voice_click'):
-                    _voice_click_arm(text)  # 只进剪贴板 + 等点击 (第七十四轮)
-        show_page()
-
-
-def _voice_set_on(on, why=''):
-    """把语音**功能**打开/关掉 (幂等). 托盘「选项→语音输入」和「语音」模式都用它, 免得两处状态打架。
-
-    第四十九轮: 用户反馈"模式菜单里的语音点了没作用, 只有选项里的才开启" —— 因为模式那个只切了
-    `ime.mode`, 没开 `voice`。现在**切到语音模式 = 顺手打开语音功能**, 两边表现一致。
-    """
-    want = bool(on)
-    if CFG.get('voice', False) == want:
-        return want
-    CFG['voice'] = want
-    _dfn('voice=%s (%s)' % (want, why or 'toggle'))
-    _saved = _write_config('voice', '1' if want else '0')
-    hook.VOICE_ON[0] = want
-    if not _saved:
-        _notify('语音输入', 'config.txt 写不进去 (%s), 这次的开关状态重启后会丢'
-                % os.path.join(APP_DIR, 'config.txt'))
-    if want:
-        try:
-            if not _voicemod().available():
-                _notify('语音输入', '语音已打开, 但没找到麦克风 (设置→隐私和安全性→麦克风→允许桌面应用访问麦克风?)')
-            else:
-                _notify('语音输入', '语音已打开: 按住 %s 说话' % _voice_hotkey_text())
-        except Exception as e:
-            _notify('语音输入', '语音模块不可用: %r' % (e,))
-    else:
-        voice_cancel()
-    return want
-
-
-def toggle_voice():
-    """托盘「选项 → 语音输入」: 语音功能总开关 (第四十七轮)."""
-    on = _voice_set_on(not CFG.get('voice', False), why='tray-option')
-    if not on and ime.mode == MODE_VOICE:
-        # 关掉语音时别把人留在"语音模式"里干瞪眼: 自动切回混合模式
-        ime.mode = 0
-        reset()
-    show_page()
-    _refresh_tray()
 
 
 def show_assoc():
@@ -1878,7 +1485,6 @@ def set_theme(name):
 
 
 def quit_app():
-    _voice_click_disarm()               # 退出前收钩: 别把全局鼠标钩子留给下一个进程/系统
     try:
         _b = globals().get('bar')
         if _b is not None:
@@ -1892,11 +1498,6 @@ def quit_app():
         pass
     try:
         engine.save_freq()                              # 同步落盘词频/LastPick/联想 (等价 C# SaveFreqSync)
-    except Exception:
-        pass
-    try:
-        if _VOICE.get('mod') is not None:
-            _VOICE['mod'].shutdown()                     # 常驻 whisper 助手: 立刻收掉 (别留下占内存的子进程)
     except Exception:
         pass
     try:
@@ -2644,22 +2245,10 @@ def handle(vk):
         set_active(not ime.active)
         return
     if vk == VK['MODE']:
-        ime.mode = (ime.mode + 1) % 5             # 第四十七轮: 加了「语音」模式 (混合/拼音/五笔/词典/语音)
-        if _VOICE['rec'] is not None or _VOICE['text'] is not None:
-            voice_cancel()                        # 切模式时把没结束的录音/待确认结果丢掉
+        ime.mode = (ime.mode + 1) % len(MODE_NAMES)
         reset()
-        if ime.mode == MODE_VOICE:
-            # 第四十九轮: 切到「语音」模式就**顺手把语音功能打开** —— 否则模式菜单里点了没反应
-            # (用户反馈: "mode 里的变动没任何作用, option 里的才开启")
-            _voice_set_on(True, why='enter-voice-mode')
         _refresh_tray()
         show_page()
-        return
-    if vk == VK['VOICE']:                         # 语音热键按下: 开始录 / 再按一次结束
-        voice_down()
-        return
-    if vk == VK['VOICE_UP']:                      # 松开: 按住说话结束 (语音模式里轻点=常录)
-        voice_up()
         return
     if vk == VK['TRAD']:
         toggle_trad()
@@ -2682,16 +2271,6 @@ def handle(vk):
         return
     if not ime.active:
         return
-    # 语音识别结果待确认 (第四十七轮, voice_auto=0): 空格/回车/1 上屏, Esc 丢弃
-    # (pending 时 hook.COMPOSING=True, 所以这些键才会被钩子吞进来)
-    if _VOICE['text'] is not None:
-        if vk in (K['first'], K['raw'], 0x31):
-            voice_commit()
-            return
-        if vk == K['cancel']:
-            voice_cancel()
-            return
-        return                                       # 其它键忽略: 别把待确认结果弄丢
     # 中文标点 (cnpunct=1 时 hook 吞键): 组字中先上屏首候选再上屏标点
     if (vk in (0xBC, 0xBE, 0xBA, 0xBF, 0xDC, 0xDB, 0xDD, 0xDE, 0xC0)
             or (sh and vk in (0xBD, 0xBB))
@@ -3245,15 +2824,6 @@ def poll():
         poll._first_logged = True
         _dfn_always('perf: first poll entered; keyboard queue=%s' % hook.EVENTS.qsize())
     try:
-        # 语音: VAD 自动停 / 识别结果 (后台线程入队, 此处主线程执行) —— 第四十七轮
-        try:
-            _voice_drain()
-        except Exception:
-            pass
-        try:
-            _voice_tick()          # 录音中的 "(Ns)" 秒数要走 (第五十八轮; 见 _voice_tick)
-        except Exception:
-            pass
         # 状态提示点: 跟鼠标 + 按状态上色 (第六十九轮)。8ms poll 里每 4 拍做一次 (~32ms),
         # 一次 tick 只有一次 GetCursorPos; 颜色/位置没变时不碰窗口。
         try:
@@ -3283,12 +2853,8 @@ def poll():
             handle(vk)
         _maybe_admin_hint()   # 提权前台 + 未提权 wgime: 托盘提示(节流一次)
     finally:
-        hook.COMPOSING[0] = bool(ime.buf or ime.assoc_showing or ime.sym_cat
-                                 or _VOICE.get('text') is not None)
-        hook.ASSOC_ONLY[0] = bool(ime.assoc_showing and not ime.buf and not ime.sym_cat
-                                  and _VOICE.get('text') is None)   # 语音待确认结果也要让钩子吞空格/Esc/数字
-                                                                     # (第五十一轮: 以前这一拍就把 COMPOSING
-                                                                     #  重算成 False, 识别结果永远收不回来)
+        hook.COMPOSING[0] = bool(ime.buf or ime.assoc_showing or ime.sym_cat)
+        hook.ASSOC_ONLY[0] = bool(ime.assoc_showing and not ime.buf and not ime.sym_cat)
         try:
             if root.winfo_exists():
                 root.after(8, poll)                # 键盘事件轮询间隔: 15→8ms, 降每键等待 (空转仅 queue 探测, 开销可忽略)
@@ -3330,15 +2896,6 @@ else:
         win.pf_start()            # 第九十二轮 密码框: 起焦点监视线程 (开关关着时是空操作)
     except Exception as e:
         _dfn('passfield: start failed %r' % (e,))
-    if CFG.get('voice'):
-        try:
-            # 本地 whisper (voice_engine=whisper) 的常驻助手: 启动后台把模型载进来, 免得
-            # 第一次说话要先白等十几秒 (第六十三轮)。非 whisper 引擎 / stt_prewarm=0 时是空操作。
-            # 拖到 mainloop 之前这一段才 import voice: 只给"真的开了语音"的用户付这个代价。
-            import voice as _vmod
-            _vmod.prewarm_bg(CFG)
-        except Exception as e:
-            _dfn('voice: prewarm setup failed: %r' % (e,))
 _dfn('startup: mainloop start (poll every 8ms; 从这里开始排队按键上屏)')
 _dfn_always('startup: WgIme-Pure %s; showcode=%s trans=%s cn=%s shuangpin=%s starton=%s dict=%s'
             % (VERSION, CFG.get('showcode'), CFG.get('trans'), CFG.get('cnpunct'),

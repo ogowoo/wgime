@@ -139,7 +139,7 @@ def section(title):
 
 
 # 内嵌图标可用 -> 走 tray.py 的 HICON 路径 (否则会走 PIL 分支, 那就不是本测试的对象)
-tray._embedded_icons = lambda: {'0a': 'AA==', '4a': 'AA==', 'tool': 'AA=='}
+tray._embedded_icons = lambda: {'0a': 'AA==', '3a': 'AA==', 'tool': 'AA=='}
 
 print('tray-swap-test: 托盘换图状态机回归 (假 icon 照抄真 pystray: _message() 不返回)')
 
@@ -191,9 +191,9 @@ t._refresh()                       # 先建立"已显示 0a"的状态
 h0 = t._shown_handle
 ok(h0 is not None and t._shown_key == '0a', 'D1 前置: 已显示 0a')
 ic.modify_result = False           # shell 开始拒收
-MODE[0] = 4                        # 切到「语音」
+MODE[0] = 3                        # 切到「词典」(语音已移除, 末位模式)
 t._refresh()
-ok(t._cur_key == '4a', 'D2 拒收时 _cur_key 仍推进(pystray 侧句柄确实换了)')
+ok(t._cur_key == '3a', 'D2 拒收时 _cur_key 仍推进(pystray 侧句柄确实换了)')
 ok(t._shown_key == '0a', 'D3 拒收时 _shown_key 不推进(不谎报)')
 ok(t._shown_handle == h0, 'D4 拒收时 _shown_handle 保持旧句柄')
 ok(len(WIN.destroyed) == 0, 'D5 拒收时不销毁旧句柄(先销毁会让 shell 引用野句柄)')
@@ -205,7 +205,7 @@ t._refresh()
 ok(len(ic.messages) == n_msg + 1, 'D7 下一次刷新: 补发一次 NIM_MODIFY')
 ok(ic.messages[-1][2] == h_new, 'D8 补发用的是**同一个**句柄(不重建)')
 ok(len(WIN.created) == n_created, 'D9 补发不重新造 HICON')
-ok(t._shown_key == '4a', 'D10 补发被接受后 _shown_key 跟上')
+ok(t._shown_key == '3a', 'D10 补发被接受后 _shown_key 跟上')
 ok(t._shown_handle == h_new, 'D11 接受后才销毁旧的 _shown_handle')
 ok(WIN.destroyed == [h0], 'D12 销毁的正是旧句柄本身')
 
@@ -215,30 +215,30 @@ t, ic, root = make(mode=0)
 ic.visible = True
 t._refresh()                       # 混合 -> 0a
 m0 = len(ic.messages)
-MODE[0] = 4
-t._refresh()                       # -> 语音 4a
+MODE[0] = 3
+t._refresh()                       # -> 词典 3a (语音已移除)
 m1 = len(ic.messages)
 MODE[0] = 0
 t._refresh()                       # -> 回混合 0a (原 bug: 这里被"同 key"分支拦住, 图标不动)
 m2 = len(ic.messages)
-ok(m1 == m0 + 1, 'E1 混合 -> 语音: 换图发生了')
-ok(m2 == m1 + 1, 'E2 语音 -> 混合: 换图也发生了(原 bug 就在这一步纹丝不动)')
+ok(m1 == m0 + 1, 'E1 混合 -> 词典: 换图发生了')
+ok(m2 == m1 + 1, 'E2 词典 -> 混合: 换图也发生了(原 bug 就在这一步纹丝不动)')
 ok(t._cur_key == '0a' and t._shown_key == '0a', 'E3 回到混合后两个 key 状态一致')
 
 # ================================================================ F 句柄不泄漏
 section('F. GDI 句柄不泄漏')
 t, ic, root = make(mode=0)
 ic.visible = True
-for i in range(5):
+for i in range(4):
     MODE[0] = i
     t._refresh()
-ok(len(WIN.created) == 5, 'F1 5 次换图造了 5 个 HICON')
-ok(len(WIN.destroyed) == 4, 'F2 每次销毁"上一个已显示"的句柄 -> 共 4 次, 无累积泄漏')
+ok(len(WIN.created) == 4, 'F1 4 次换图造了 4 个 HICON')
+ok(len(WIN.destroyed) == 3, 'F2 每次销毁"上一个已显示"的句柄 -> 共 3 次, 无累积泄漏')
 ok(t._shown_handle not in WIN.destroyed, 'F3 当前正显示的句柄没有被销毁')
 t, ic, root = make(mode=0)
 ic.visible = True
 ic.modify_result = False           # shell 全程拒收
-for i in range(5):
+for i in range(4):
     MODE[0] = i
     t._refresh()
 ok(len(WIN.destroyed) == 0, 'F4 shell 全程拒收时一个句柄都不销毁(宁可留着也不给野句柄)')
@@ -264,7 +264,7 @@ except Exception as e:
 # ================================================================ H key 映射
 section('H. 图标 key 映射(防第五十一轮 `% 4` 那种退化)')
 t, ic, root = make(mode=0)
-ok(t._key_for(4, True) == '4a', 'H1 语音模式(4) 的 key 是 4a —— 5 个模式不许退化成 0a')
+ok(t._key_for(3, True) == '3a', 'H1 末位模式(3=词典) 的 key 是 3a —— 4 个模式不许退化成 0a')
 ok(t._key_for(0, False) == '0i', 'H2 未激活用 i 后缀')
 RUNMODE[0] = 'tray'
 ok(t._key_for(0, True) == 'tool', 'H3 tray 模式统一用 tool')
