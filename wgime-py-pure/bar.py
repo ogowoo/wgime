@@ -57,6 +57,7 @@ class CandBar:
             pass
         self.canvas = tk.Canvas(self.top, bg=TRANSPARENT, highlightthickness=0, bd=0)
         self.canvas.pack(fill='both', expand=True)
+        self.top.withdraw()
         self.canvas.bind('<ButtonPress-1>', self._drag_start)
         self.canvas.bind('<B1-Motion>', self._drag_move)
         self.canvas.bind('<ButtonRelease-1>', self._drag_end)   # 松手才落盘 (对齐 C# MouseUp -> SavePos)
@@ -76,7 +77,13 @@ class CandBar:
         self._ipc_place_token = 0
         self._window_anchor = {}      # hwnd -> stable fallback anchor
         self._shell_windows = {}      # hwnd -> shell process verdict; avoid process lookup on every key
+        self._root_hwnd = None        # 缓存 GA_ROOT 外框句柄, 避免每键 GetAncestor
+        self._overlay_styled = False  # WS_EX_NOACTIVATE 是否已应用到顶层外框
+        self._last_topmost_fg = 0
         self._canvas_warmed = False
+        self._last_size = None
+        self._last_geom_str = None
+        self._last_draw_key = None
         # 位置记忆: 没显示过的窗口 winfo_x/y 是 0,0(写进 pos.txt 会把"上次位置"清成左上角);
         # 本次会话用户拖过之后才跟随实时位置, 否则每次 show 都回到会话位置(用户放哪儿就一直在哪儿)。
         self._shown_once = False
@@ -92,8 +99,15 @@ class CandBar:
         try:
             self._measure(self._fc, 'WgIme abc 0123')
             self._measure(self._fd, '1.候选文字')
-            item = self.canvas.create_text(-1000, -1000, text='预热', font=self._fd)
-            self.canvas.delete(item)
+            for sample in ('预热', '😀', '𠀀'):
+                item = self.canvas.create_text(-1000, -1000, text=sample, font=self._fd)
+                self.canvas.delete(item)
+            self.top.update_idletasks()
+            wid = self.top.winfo_id()
+            rh = win.top_level_hwnd(wid)
+            if rh != wid:
+                self._root_hwnd = rh
+                self._overlay_styled = win.set_overlay_styles(rh, click_through=False)
             self._canvas_warmed = True
         except Exception:
             pass
@@ -101,6 +115,7 @@ class CandBar:
     def set_theme(self, name):
         if name in THEMES:
             self.theme = name
+            self._last_draw_key = None
             self.top.attributes('-alpha', THEMES[name]['alpha'])
 
     def _measure(self, font, text):
@@ -152,10 +167,12 @@ class CandBar:
             if x<ra.left: x=ra.left
             if y+h>ra.bottom: y=max(ra.top,cy-h-6)
             if y<ra.top: y=ra.top
-            self.top.geometry('%dx%d+%d+%d'%(w,h,x,y))
+            self._set_geom('%dx%d+%d+%d'%(w,h,x,y))
             fg=win.user32.GetForegroundWindow()
             self._anchor=(x,y,fg);self._window_anchor[fg]=(x,y)
-            win.set_topmost(win.top_level_hwnd(self.top.winfo_id()))   # 第六十九轮: 必须写外框, 见 win.top_level_hwnd
+            rh = self._root_hwnd or win.top_level_hwnd(self.top.winfo_id())
+            self._root_hwnd = rh
+            win.set_topmost(rh, async_pos=True)
         except Exception:
             pass
 
@@ -238,46 +255,53 @@ class CandBar:
         w = min(w, max_w)                              # 钳制到候选条最大宽度, 不再无限长
         h = 54
         _layout_ms = (time.perf_counter() - _show_t0) * 1000.0
-        # 可见窗口直接原位重绘，避免每次按键 withdraw/deiconify 造成闪烁。
-        c.configure(width=w, height=h)
-        c.delete('all')
-        # 圆角底 (fill=主题底; 四角透明由 transparentcolor 提供)
-        self._round_rect(c, 0, 0, w - 1, h - 1, 10, fill=t['bg'])
-        # header + code (行1)
-        y = 6
-        x = self._pad
-        c.create_text(x, y, anchor='nw', text=header, fill=t['accent'], font=self._fc)
-        x += self._measure(self._fc, header)
-        c.create_text(x, y, anchor='nw', text=code, fill=t['sub'], font=self._fc)
-        if page_ind:
-            c.create_text(w - self._pad, y, anchor='ne', text=page_ind, fill=t['sub'], font=self._fc)
-        # candidates (行2)
-        y = 26
-        x = self._pad
-        for i, cand in enumerate(cands):
-            text = '%d.%s' % (i + 1, cand)
-            tw = self._measure(self._fd, text)
-            if i == sel:
-                self._round_rect(c, x - 4, y, x + tw + 8, y + 26, 6, fill=t['accent'])
-                c.create_text(x + 2, y + 13, anchor='w', text=text, fill='#FFFFFF', font=self._fd)
-            else:
-                c.create_text(x + 2, y + 13, anchor='w', text=text, fill=t['text'], font=self._fd)
-            x += tw + 16
+        # 尺寸未变时跳过 Canvas configure；内容未变时跳过全量 delete+重绘。
+        if self._last_size != (w, h):
+            c.configure(width=w, height=h)
+            self._last_size = (w, h)
+        draw_key = (header, code, tuple(cands), sel, page_ind, self.theme, w, h)
+        if not was_visible or draw_key != self._last_draw_key:
+            self._last_draw_key = draw_key
+            c.delete('all')
+            # 圆角底 (fill=主题底; 四角透明由 transparentcolor 提供)
+            self._round_rect(c, 0, 0, w - 1, h - 1, 10, fill=t['bg'])
+            # header + code (行1)
+            y = 6
+            x = self._pad
+            c.create_text(x, y, anchor='nw', text=header, fill=t['accent'], font=self._fc)
+            x += self._measure(self._fc, header)
+            c.create_text(x, y, anchor='nw', text=code, fill=t['sub'], font=self._fc)
+            if page_ind:
+                c.create_text(w - self._pad, y, anchor='ne', text=page_ind, fill=t['sub'], font=self._fc)
+            # candidates (行2)
+            y = 26
+            x = self._pad
+            for i, cand in enumerate(cands):
+                text = '%d.%s' % (i + 1, cand)
+                tw = self._measure(self._fd, text)
+                if i == sel:
+                    self._round_rect(c, x - 4, y, x + tw + 8, y + 26, 6, fill=t['accent'])
+                    c.create_text(x + 2, y + 13, anchor='w', text=text, fill='#FFFFFF', font=self._fd)
+                else:
+                    c.create_text(x + 2, y + 13, anchor='w', text=text, fill=t['text'], font=self._fd)
+                x += tw + 16
         # 定位: 固定位置(fixed) > 跟随光标(多屏钳制) > 开始菜单/搜索 Shell 固定右下角 > 拖动保持
         # 进程名查询偶发阻塞；按前台窗口缓存，避免每次输入重复进入系统调用。
         _fg_now = int(win.user32.GetForegroundWindow())
         if _fg_now not in self._shell_windows:
+            if len(self._shell_windows) > 512:
+                self._shell_windows.clear()
             self._shell_windows[_fg_now] = win.foreground_process_name() in (
                 'startmenuexperiencehost', 'searchhost', 'shellexperiencehost')
         _shell = self._shell_windows[_fg_now]
         if isinstance(fixed, (tuple, list)):
-            self.top.geometry('%dx%d+%d+%d' % (w, h, fixed[0], fixed[1]))
+            self._set_geom('%dx%d+%d+%d' % (w, h, fixed[0], fixed[1]))
         elif fixed == 'bottom-right':
             ra = win.screen_workarea()
-            self.top.geometry('%dx%d+%d+%d' % (w, h, ra.right - w - 16, ra.bottom - h - 8))
+            self._set_geom('%dx%d+%d+%d' % (w, h, ra.right - w - 16, ra.bottom - h - 8))
         elif fixed == 'bottom-center':
             ra = win.screen_workarea()
-            self.top.geometry('%dx%d+%d+%d' % (w, h, ra.left + (ra.right - ra.left - w) // 2, ra.bottom - h - 8))
+            self._set_geom('%dx%d+%d+%d' % (w, h, ra.left + (ra.right - ra.left - w) // 2, ra.bottom - h - 8))
         elif follow and not _shell:
             fg=_fg_now
             pos=win.get_ipc_caret()
@@ -308,8 +332,10 @@ class CandBar:
             if x<ra.left: x=ra.left
             if y+h>ra.bottom: y=max(ra.top,y-h-12)
             if y<ra.top: y=ra.top
-            self.top.geometry('%dx%d+%d+%d'%(w,h,x,y))
+            self._set_geom('%dx%d+%d+%d'%(w,h,x,y))
             self._anchor=(x,y,fg)
+            if len(self._window_anchor) > 512:
+                self._window_anchor.clear()
             self._window_anchor[fg]=(x,y)
             # Consume the helper result after it arrives. Later keystrokes invalidate older callbacks.
             self._ipc_place_token += 1
@@ -319,7 +345,7 @@ class CandBar:
         elif _shell:
             # 开始菜单/搜索类 UI: 固定屏幕右下角并贴着任务栏上方(避开浮窗, 不遮挡中央)
             ra = win.screen_workarea()
-            self.top.geometry('%dx%d+%d+%d' % (w, h, ra.right - w - 16, ra.bottom - h - 8))
+            self._set_geom('%dx%d+%d+%d' % (w, h, ra.right - w - 16, ra.bottom - h - 8))
         else:
             # 固定模式(用户可拖动): 保持当前位置, 但候选变宽/高时 clamp 到工作区, 避免超屏看不到;
             # 若之前拖到屏幕边缘粘附过, 这里按粘附边重新贴齐 (候选条变宽也不会离开那条边)。
@@ -348,7 +374,7 @@ class CandBar:
                 cy = ra.bottom - h
             if cy < ra.top:
                 cy = ra.top
-            self.top.geometry('%dx%d+%d+%d' % (w, h, cx, cy))
+            self._set_geom('%dx%d+%d+%d' % (w, h, cx, cy))
         _position_ms = (time.perf_counter() - _show_t0) * 1000.0 - _layout_ms
         # 记录实际几何位置供低通平滑使用(之前 _last_geom 从未赋值 -> 平滑没生效).
         # 只在窗口已映射且坐标合理时记录, 避免首次/隐藏时读到 0/0 污染平滑起始点.
@@ -357,9 +383,11 @@ class CandBar:
                 self._last_geom = (self.top.winfo_x(), self.top.winfo_y())
         except Exception:
             pass
-        # 隐藏状态下先处理 Canvas 尺寸、geometry 和绘制队列，再一次性显示完整帧。
-        self.top.update_idletasks()
-        self.top.deiconify()
+        # 仅在首次显示且未预热外框时同步 flush；之后只 deiconify()，交由 Tk 空闲周期绘制，避免 DWM 阻塞。
+        if not was_visible:
+            if not self._shown_once and not self._canvas_warmed:
+                self.top.update_idletasks()
+            self.top.deiconify()
         self._shown_once = True
         if not self._pos_logged:
             self._pos_logged = True
@@ -371,8 +399,18 @@ class CandBar:
                              ra.left, ra.top, ra.right, ra.bottom))
             except Exception:
                 pass
-        # 第六十九轮: 必须写**顶层外框**(GA_ROOT) —— winfo_id() 是 TkChild 子窗口, 写它等于没生效
-        win.set_topmost(win.top_level_hwnd(self.top.winfo_id()))   # 强制 topmost 最顶(Win11 开始菜单不压候选框)
+        # 缓存顶层外框句柄并施加 WS_EX_NOACTIVATE；仅在刚显示或前台切换时异步刷新 topmost。
+        if self._root_hwnd is None:
+            wid = self.top.winfo_id()
+            rh = win.top_level_hwnd(wid)
+            if rh != wid:
+                self._root_hwnd = rh
+        if self._root_hwnd:
+            if not self._overlay_styled:
+                self._overlay_styled = win.set_overlay_styles(self._root_hwnd, click_through=False)
+            if not was_visible or _fg_now != self._last_topmost_fg:
+                self._last_topmost_fg = _fg_now
+                win.set_topmost(self._root_hwnd, async_pos=True)
         _total_ms = (time.perf_counter() - _show_t0) * 1000.0
         try:
             win._dlog('bar.show: request=%.2fms layout=%.2fms position=%.2fms present=%.2fms total=%.2fms caret=%s visible=%s' % (_request_ms, _layout_ms, _position_ms, max(0.0, _total_ms - _layout_ms - _position_ms), _total_ms, _caret_source, was_visible))
@@ -406,7 +444,14 @@ class CandBar:
         if not self._pos_file or not self._shown_once:
             return
         try:
-            x, y = self.top.winfo_x(), self.top.winfo_y()
+            if self.top.winfo_ismapped():
+                x, y = self.top.winfo_x(), self.top.winfo_y()
+            else:
+                # 未映射窗口 winfo_x/y 是冻结旧值 (建窗即 withdraw 后不再跟踪 geometry) —
+                # 退而解析请求的几何字符串; 已映射时仍用 winfo(真实位置, 含外部挪动)。
+                # (1.2.20 perf-ux 补丁建窗加了 withdraw 引入的回归, bar-pos-test B3/B5)
+                xy = self.top.geometry().split('+')
+                x, y = int(xy[-2]), int(xy[-1])
             with open(self._pos_file, 'w', encoding='utf-8', newline='\n') as f:
                 f.write('%d,%d' % (x, y))
             self._saved_pos = (x, y)
@@ -450,7 +495,16 @@ class CandBar:
             y = ra.bottom - h
         return x, y
 
+    def _set_geom(self, geom_str):
+        # 缓存只信"没人动过": 无参 geometry() 返回当前请求的几何字符串(Tk 本地查询, 无系统调用),
+        # 与缓存不一致 = 窗口被外部(拖动/别的程序)挪过, 必须重设 —— 否则"未拖动时每次 show 回会话
+        # 位置"的契约会被缓存静默吞掉 (1.2.20 perf-ux 补丁引入的回归, bar-pos-test B2)。
+        if geom_str != self._last_geom_str or geom_str != self.top.geometry():
+            self._last_geom_str = geom_str
+            self.top.geometry(geom_str)
+
     def hide(self):
+        self._last_draw_key = None
         """候选窗隐藏. 加防抖: 延迟 withdraw, 若期间又 show(连续输入/上屏后紧跟下一键)则不隐藏,
         避免候选框在快速连打/上屏瞬间"闪一下消失"."""
         try:

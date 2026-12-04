@@ -155,22 +155,34 @@ def section_win32():
         check('W9 2s 缓存生效 (缓存里留了该控件的类名)',
               any(e[0] == 'Edit' for e in win._PF_CACHE.values()), repr(win._PF_CACHE))
 
-        # password_context: 只打桩"焦点在哪", 判定本身走真 Win32
+        # password_context: 快照制 (1.2.20 perf-ux: 钩子线程零跨进程调用, 判定挪进 _pf_watch) ——
+        # 打桩焦点+前台, 同步驱动一拍 _pf_poll_once 发布快照, 再断言 password_context 读快照
         orig_focus = win.focus_hwnd
+        real_u32 = win.user32
+        orig_probe = win.request_password_probe
+        orig_uia = win._PF_UIA[0]
         try:
             win._PF_EN[0] = True
+            win._PF_UIA[0] = True
+            win.user32 = _FakeU32(real_u32, 0x1111)
+            win.request_password_probe = lambda *a, **k: None   # 探测路由在 P 段验; 这里别让拍子起助手
             win.focus_hwnd = lambda: (0x1111, ed_pw)
+            win._pf_poll_once()
             check('W10 password_context: 焦点在密码框 -> True', win.password_context() is True)
             win.focus_hwnd = lambda: (0x1111, ed_plain)
+            win._pf_poll_once()
             check('W11 password_context: 焦点在普通文本框 -> False', win.password_context() is False)
             win.focus_hwnd = lambda: (0x1111, btn)
             win._PF_UIA_CACHE.clear()
+            win._pf_poll_once()
             check('W12 password_context: 看不出来的类且没结论 -> False (不阻塞, 当不是)',
                   win.password_context() is False)
             win._PF_UIA_CACHE[btn] = [0x1111, True, time.monotonic()]      # 假装 UIA 已答"是"
+            win._pf_poll_once()
             check('W13 password_context: 看不出来的类 + UIA 结论 True -> True',
                   win.password_context() is True)
             win._PF_UIA_CACHE[btn] = [0x2222, True, time.monotonic()]      # 结论属于别的前台窗口
+            win._pf_poll_once()
             check('W14 结论的前台窗口对不上 -> 不认', win.password_context() is False)
             win._PF_UIA_CACHE.clear()
             win._PF_EN[0] = False
@@ -179,8 +191,12 @@ def section_win32():
             check('W16 开关关掉时, 焦点在密码框也是 False', win.password_context() is False)
         finally:
             win.focus_hwnd = orig_focus
+            win.user32 = real_u32
+            win.request_password_probe = orig_probe
+            win._PF_UIA[0] = orig_uia
             win._PF_EN[0] = False
             win._PF_UIA_CACHE.clear()
+            win._PF_SNAPSHOT[0] = (0, 0, False, 0.0)
     finally:
         for h in (ed_pw, ed_plain, btn):
             if h:
@@ -274,14 +290,15 @@ class _FakeU32(object):
     """前台窗口钉死: 回包校验比的是 request.fg vs 回包时的 GetForegroundWindow, 不钉的话
     屏幕前的人切一下窗口这条就假红。"""
 
-    def __init__(self, real):
+    def __init__(self, real, fg=0xABCD):
         self._real = real
+        self._fg = fg
 
     def __getattr__(self, k):
         return getattr(self._real, k)
 
     def GetForegroundWindow(self):
-        return 0xABCD
+        return self._fg
 
 
 def run_fake_helper(val, hwnd, win, timeout=4.0):
@@ -329,14 +346,17 @@ def section_helper():
         check('P2 结论按 hwnd 缓存, 前台窗口也记对了',
               bool(got) and got[0] == 0xABCD and got[1] is True, repr(got))
         win.focus_hwnd = lambda: (0xABCD, btn)
+        win._pf_poll_once()                          # 快照制: 同步驱动一拍再读 password_context
         check('P3 password_context 认这条 UIA 结论 (看不出来的类 -> True)',
               win.password_context() is True, repr(win._PF_UIA_CACHE.get(btn)))
         win.focus_hwnd = lambda: (0x9999, btn)
+        win._pf_poll_once()
         check('P4 换了个前台窗口 -> 旧结论不认', win.password_context() is False)
 
         win._PF_UIA_CACHE.clear()                   # 让假助手答"不是"
         rid, got = run_fake_helper(False, btn, win)
         win.focus_hwnd = lambda: (0xABCD, btn)
+        win._pf_poll_once()
         check('P5 假助手答 False -> 缓存 False 且 password_context False',
               bool(got) and got[1] is False and win.password_context() is False, repr(got))
 

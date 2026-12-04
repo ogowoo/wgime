@@ -1923,18 +1923,36 @@ def show_plugin_mgr(plugins, data_dir, reload_fn, run_file_fn=None, list_files_f
         except OSError:
             pass
 
+    def _autostart_set():
+        try:
+            import engine as _eng
+            return set(l.strip().lower() for l in _eng.read_text(os.path.join(data_dir, 'plugins-autostart.txt')).split('\n') if l.strip())
+        except OSError:
+            return set()
+
+    def _save_autostart(auto):
+        try:
+            open(os.path.join(data_dir, 'plugins-autostart.txt'), 'w', encoding='utf-8').write('\n'.join(sorted(auto)))
+        except OSError:
+            pass
+
     def refresh():
         lst.delete(0, 'end')
         _rows[:] = []
         dis = _disabled_set()
+        auto = _autostart_set()
         # 目录下全部插件文件 (list_files_fn 提供, 含 .py/.txt, 含禁用项)
         if list_files_fn:
             for info in list_files_fn():
-                disd = info.get('file', '').lower() and os.path.basename(info['file']).lower() in dis
+                fn_low = os.path.basename(info.get('file') or '').lower()
+                disd = bool(fn_low and fn_low in dis)
+                auton = bool(fn_low and fn_low in auto)
                 typ = {'py': 'py', 'csharp': 'C#', 'python': 'py块', 'steps': 'DSL'}.get(info.get('kind'), info.get('kind'))
                 if info.get('kind') == 'py' and info.get('standalone'):
                     typ = 'py·双模'                  # 双模式插件: 既是插件, 也能 python 该文件独立运行 (第七十九轮)
                 state = '已禁用' if disd else '启用'
+                if auton:
+                    state += ' [自启动]'
                 ver = (' v%s' % info['version']) if info.get('version') else ''
                 st = info.get('status') or ''
                 row = '%s  (%s)  [%s]  %s%s  %s  — %s' % (info.get('name'), info.get('code'), typ, state, ver, st,
@@ -1947,8 +1965,11 @@ def show_plugin_mgr(plugins, data_dir, reload_fn, run_file_fn=None, list_files_f
             # 兜底: 只列已加载 .py 模块 (plugins 参数)
             for m in plugins:
                 mt = _meta(m)
-                disd = mt['code'] in dis
-                lst.insert('end', '%s  (%s)  [py]  %s%s' % (mt['name'], mt['code'], '已禁用' if disd else '启用', os.path.basename(mt['file'] or '')))
+                fn_low = os.path.basename(mt.get('file') or '').lower()
+                disd = mt['code'] in dis or (fn_low in dis)
+                auton = bool(fn_low and fn_low in auto)
+                state = ('已禁用' if disd else '启用') + (' [自启动]' if auton else '')
+                lst.insert('end', '%s  (%s)  [py]  %s  %s' % (mt['name'], mt['code'], state, os.path.basename(mt['file'] or '')))
                 _rows.append(mt)
 
     def sel():
@@ -1999,6 +2020,15 @@ def show_plugin_mgr(plugins, data_dir, reload_fn, run_file_fn=None, list_files_f
             os.remove(r['file'])
         except OSError:
             pass
+        fn_low = os.path.basename(r['file']).lower()
+        auto = _autostart_set()
+        if fn_low in auto:
+            auto.discard(fn_low)
+            _save_autostart(auto)
+        dis = _disabled_set()
+        if fn_low in dis:
+            dis.discard(fn_low)
+            _save_disabled(dis)
         reload_fn()
         refresh()
 
@@ -2077,9 +2107,30 @@ def show_plugin_mgr(plugins, data_dir, reload_fn, run_file_fn=None, list_files_f
                              ('运行', on_run, True, 60)):
         ui.flat_button(bar, cap, fn, primary=prim, x=x, y=2, w=w, h=30)
         x += w + 6
-    ui.flat_button(content, '结束窗口', on_end_windows, x=10, y=372, w=100, h=32)
-    tk.Label(content, text='关掉选中插件的窗口（含它另起的子进程）', bg=ui.BG, fg=ui.SUB,
-             font=ui.font(9), anchor='w').place(x=118, y=372, width=344, height=32)
+    def on_toggle_autostart():
+        r = sel()
+        if not r or not r.get('file'):
+            _msgbox('插件管理', '先在列表里选中一个插件')
+            return
+        idx = lst.curselection()
+        auto = _autostart_set()
+        fn = os.path.basename(r['file']).lower()
+        if fn in auto:
+            auto.discard(fn)
+        else:
+            auto.add(fn)
+        _save_autostart(auto)
+        refresh()
+        if idx:
+            try:
+                lst.selection_set(idx[0])
+            except Exception:
+                pass
+
+    ui.flat_button(content, '结束窗口', on_end_windows, x=10, y=372, w=88, h=32)
+    ui.flat_button(content, '随输入法启动', on_toggle_autostart, x=106, y=372, w=110, h=32)
+    tk.Label(content, text='开启[自启动]后随输入法自动运行', bg=ui.BG, fg=ui.SUB,
+             font=ui.font(9), anchor='w').place(x=224, y=372, width=238, height=32)
     lst.bind('<Double-Button-1>', lambda e: on_run())
     win.bind('<Escape>', lambda e: win.destroy())
     refresh()

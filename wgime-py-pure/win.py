@@ -209,6 +209,19 @@ def send_key_backspace(magic=MAGIC):
     return user32.SendInput(2, arr, ctypes.sizeof(INPUT))
 
 
+def send_key_return(magic=MAGIC):
+    """向应用注入一个回车键 (VK 0x0D down+up, MAGIC 标记自家注入)."""
+    arr = (INPUT * 2)()
+    arr[0].type = 1
+    arr[0].u.ki.wVk = 0x0D
+    arr[0].u.ki.dwExtraInfo = magic
+    arr[1].type = 1
+    arr[1].u.ki.wVk = 0x0D
+    arr[1].u.ki.dwFlags = 0x2
+    arr[1].u.ki.dwExtraInfo = magic
+    return user32.SendInput(2, arr, ctypes.sizeof(INPUT))
+
+
 _paste_gen = [0]   # 剪贴板粘贴代际: 连续粘贴时旧恢复线程不覆盖新内容
 
 
@@ -246,6 +259,37 @@ def paste_text(text, magic=MAGIC):
             if _paste_gen[0] == gen and clipboard_text() == text:   # 无新粘贴且剪贴板仍是我们设的值才恢复
                 clipboard_set(prev)
         threading.Thread(target=restore, daemon=True).start()
+
+
+# ---------- 非阻塞有序注入队列 (防止主线程 sleep/paste 卡死 poll 与候选栏) ----------
+import queue as _q
+_INJECT_Q = _q.Queue()
+_INJECT_THREAD = [None]
+_INJECT_LOCK = threading.Lock()
+
+
+def _inject_worker():
+    while True:
+        fn = _INJECT_Q.get()
+        try:
+            fn()
+        except Exception as e:
+            _dlog('inject worker err %r' % (e,))
+        finally:
+            _INJECT_Q.task_done()
+
+
+def enqueue_inject(fn):
+    """把实际 SendInput / sleep / paste_text 排入单线程 FIFO 队列, 既保严格顺序又绝不阻塞 Tk 主线程."""
+    t = _INJECT_THREAD[0]
+    if t is None or not t.is_alive():
+        with _INJECT_LOCK:
+            t = _INJECT_THREAD[0]
+            if t is None or not t.is_alive():
+                t = threading.Thread(target=_inject_worker, name='WgImeInject', daemon=True)
+                t.start()
+                _INJECT_THREAD[0] = t
+    _INJECT_Q.put(fn)
 
 
 # ---------- 剪贴板 (ctypes 原生, 零子进程/零编码问题) ----------
@@ -634,6 +678,9 @@ _PF_TRIES = {}                 # hwnd -> 已问过几次 (问不出结论就退�
 _PF_REQ_FG = {}                # hwnd -> 发起探测时的前台窗口 (回包校验)
 _PF_STARTED = [False]
 _PF_PROC = [None]; _PF_ID = [0]; _PF_LOCK = threading.Lock()
+_PF_CACHE_LOCK = threading.Lock()
+_PF_SNAPSHOT = [(0, 0, False, 0.0)]   # (fg, hwnd, is_pw, monotonic_ts) 原子快照供钩子线程无锁读取
+_PF_WAKE = threading.Event()
 _PF_T0 = [0.0]; _PF_LAST_START = [0.0]; _PF_FAIL = [0]
 PF_HELPER_SRC = [None]         # 测试钩子: 置成假助手源码即可验证 IPC 路由, 不必真跑 UIA
 
@@ -698,12 +745,12 @@ def _password_char(hwnd):
 
 def password_verdict(hwnd):
     """单个控件的判定: True=密码框 / False=确定不是 / None=看不出来(该问 UIA)。
-    纯 Win32、进程内、无 COM。带 2s 缓存: 挡住"每个键一次 SendMessage", 也让"显示密码"的
-    勾选状态变化最多 2s 后生效。"""
+    纯 Win32、进程内、无 COM。带 2s 缓存, 由后台监视线程调用(绝不在 LL 钩子线程同步 SendMessage)。"""
     now = _time.monotonic()
-    e = _PF_CACHE.get(hwnd)
-    if e is not None and now - e[2] < 2.0:
-        return e[1]
+    with _PF_CACHE_LOCK:
+        e = _PF_CACHE.get(hwnd)
+        if e is not None and now - e[2] < 2.0:
+            return e[1]
     cls = win_class(hwnd)
     if not edit_like_class(cls):
         v = None
@@ -711,9 +758,10 @@ def password_verdict(hwnd):
         v = True
     else:
         v = bool(_password_char(hwnd))
-    if len(_PF_CACHE) > 300:
-        _PF_CACHE.clear()
-    _PF_CACHE[hwnd] = [cls, v, now]
+    with _PF_CACHE_LOCK:
+        if len(_PF_CACHE) > 300:
+            _PF_CACHE.clear()
+        _PF_CACHE[hwnd] = [cls, v, now]
     return v
 
 
@@ -734,24 +782,17 @@ def focus_hwnd():
 
 
 def password_context():
-    """**钩子线程每键调用** —— 现在这个焦点是不是密码框。绝不阻塞 (唯一可能等的地方是
-    EM_GETPASSWORDCHAR 的 40ms 超时, 且被 2s 缓存挡到最多每 2s 一次)。看不出来时顺手发一次
-    异步探测, 结论赶不上这次的按键就用"不是" —— 绝不让打字等 UIA。"""
+    """**钩子线程每键调用** —— 只读后台监视线程发布的原子快照, 绝不跨进程 GetGUIThreadInfo/SendMessageTimeoutW,
+    彻底消除 LL 键盘钩子因目标窗口忙或超时导致的 ~1s 系统级按键卡顿。"""
     if not _PF_EN[0]:
         return False
-    fg, hw = focus_hwnd()
-    if not hw:
+    fg = int(user32.GetForegroundWindow())
+    if not fg:
         return False
-    v = password_verdict(hw)
-    if v is not None:
-        return v
-    c = _PF_UIA_CACHE.get(hw)
-    if c is not None and c[0] == fg:
-        ttl = c[3] if len(c) > 3 else 30.0
-        if _time.monotonic() - c[2] < ttl:
-            return bool(c[1])
-    # 不在这里发探测: 它是钩子线程(每键), 而起助手/发请求可能花上百毫秒。探测统一由
-    # _pf_watch 监视线程做 —— 它是常驻的, 焦点一变就先问, 结论通常在第一次按键之前就到。
+    snap = _PF_SNAPSHOT[0]
+    if snap[0] == fg and (_time.monotonic() - snap[3]) < 2.5:
+        return bool(snap[2])
+    _PF_WAKE.set()
     return False
 
 
@@ -927,13 +968,17 @@ def _pf_reader(proc):
                 v = o.get('is_password')
                 # 结论缓存: [前台窗口, 结论, 时刻, 有效期]. "看不出来"(None)只压 6s(快了再接再厉),
                 # 明确结论压 30s —— 否则在浏览器普通输入框里打字会每 2s 白问一次 UIA。
-                if v is None:
-                    _PF_UIA_CACHE[hw] = [cur, False, _time.monotonic(), 6.0]
-                    _PF_REQ.pop(hw, None)
-                else:
-                    _PF_UIA_CACHE[hw] = [cur, bool(v), _time.monotonic(), 30.0]
-                if len(_PF_UIA_CACHE) > 300:
-                    _PF_UIA_CACHE.clear()
+                with _PF_CACHE_LOCK:
+                    if len(_PF_UIA_CACHE) > 300:
+                        _PF_UIA_CACHE.clear()
+                    if v is None:
+                        _PF_UIA_CACHE[hw] = [cur, False, _time.monotonic(), 6.0]
+                        _PF_REQ.pop(hw, None)
+                    else:
+                        _PF_UIA_CACHE[hw] = [cur, bool(v), _time.monotonic(), 30.0]
+                snap = _PF_SNAPSHOT[0]
+                if snap[0] == cur and snap[1] == hw and v is not None:
+                    _PF_SNAPSHOT[0] = (cur, hw, bool(v), _time.monotonic())
                 _dlog('pf verdict hwnd=%s is_password=%r why=%r ms=%s'
                       % (hw, v, o.get('why'), o.get('ms')))
             except Exception as e:
@@ -1016,31 +1061,41 @@ def request_password_probe(hwnd, fg=0):
         return rid
 
 
+def _pf_poll_once():
+    """单拍: 读焦点 -> Win32/UIA 判定 -> 发布 _PF_SNAPSHOT (从 _pf_watch 拆出, 测试可同步驱动)。"""
+    if not _PF_EN[0]:
+        _PF_SNAPSHOT[0] = (0, 0, False, 0.0)
+        return
+    fg, hw = focus_hwnd()
+    if hw:
+        v = password_verdict(hw)
+        is_pw = False
+        if v is not None:
+            is_pw = bool(v)
+        elif _PF_UIA[0]:
+            with _PF_CACHE_LOCK:
+                c = _PF_UIA_CACHE.get(hw)
+            ttl = (c[3] if len(c) > 3 else 30.0) if c else 0.0
+            now = _time.monotonic()
+            if c is not None and c[0] == fg and now - c[2] < ttl:
+                is_pw = bool(c[1])
+            else:
+                request_password_probe(hw, fg)
+        _PF_SNAPSHOT[0] = (fg, hw, is_pw, _time.monotonic())
+    else:
+        _PF_SNAPSHOT[0] = (0, 0, False, _time.monotonic())
+
+
 def _pf_watch():
-    """监视线程: 焦点一变就(在"看不出来"的类上)先问一次 UIA —— 用户点进框到开始打字之间
-    通常有几百毫秒, 等真按键时结论往往已经到了。**不做任何阻塞/绘图**, 只是个 120ms 的轮询。
-    同一控件上结论会过期(30s/6s), 过期后这里负责补问 —— 否则在密码框里待久了会"变回中文"。
-    去抖/退避都在 request_password_probe 里, 所以这里可以放心每拍都调。"""
-    last = (0, 0)
+    """监视线程: 在后台更新 Win32 + UIA 密码框判定并发布原子快照 _PF_SNAPSHOT,
+    使 WH_KEYBOARD_LL 钩子线程完全零跨进程调用。"""
     while True:
         try:
-            if not (_PF_EN[0] and _PF_UIA[0]):
-                # 只用 Win32 层时这个线程没有任何事可做: 别白跑 8 次/秒的 GetGUIThreadInfo
-                # (UIA 层关掉后浏览器那一路本来就不问了), 慢速看一眼开关是否被改。
-                _time.sleep(0.5)
-                continue
-            if _PF_EN[0]:
-                fg, hw = focus_hwnd()
-                if hw:
-                    last = (fg, hw)
-                    if password_verdict(hw) is None:
-                        c = _PF_UIA_CACHE.get(hw)
-                        ttl = (c[3] if len(c) > 3 else 30.0) if c else 0.0
-                        if c is None or c[0] != fg or _time.monotonic() - c[2] >= ttl:
-                            request_password_probe(hw, fg)
+            _pf_poll_once()
         except Exception:
             pass
-        _time.sleep(0.12)
+        _PF_WAKE.wait(0.08 if _PF_EN[0] else 0.5)
+        _PF_WAKE.clear()
 
 
 def pf_configure(enabled, uia=True):
@@ -1255,13 +1310,15 @@ def screen_workarea():
     return r
 
 
-def set_topmost(hwnd):
-    """把窗口提到 topmost z-order 最顶(Win11 开始菜单等 Shell 层会比普通 topmost 更高, 用它压回)."""
+def set_topmost(hwnd, async_pos=True):
+    """把窗口提到 topmost z-order 最顶(默认异步 SWP_ASYNCWINDOWPOS|SWP_NOSENDCHANGING, 不阻塞主线程)."""
     try:
         user32.SetWindowPos.restype = w.BOOL
         user32.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
                                         ctypes.c_int, ctypes.c_int, w.UINT]
         flags = 0x0001 | 0x0002 | 0x0010                       # SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
+        if async_pos:
+            flags |= 0x0400 | 0x4000                           # SWP_NOSENDCHANGING | SWP_ASYNCWINDOWPOS
         user32.SetWindowPos(ctypes.c_void_p(hwnd), ctypes.c_void_p(-1), 0, 0, 0, 0, flags)
     except Exception:
         pass
@@ -1544,54 +1601,74 @@ def get_pixel(x, y):
     return px & 0xFF, (px >> 8) & 0xFF, (px >> 16) & 0xFF
 
 
-def foreground_process_name():
+_SELF_ELEVATED = [None]
+_FG_INFO_CACHE = {}   # fg_hwnd -> (proc_name, elevated, monotonic_ts)
+
+
+def _query_fg_info(fg):
+    now = _time.monotonic()
+    c = _FG_INFO_CACHE.get(fg)
+    if c is not None and now - c[2] < 2.0:
+        return c[0], c[1]
+    name = ''
+    elevated = False
     try:
-        fg = user32.GetForegroundWindow()
         pid = w.DWORD()
         user32.GetWindowThreadProcessId(fg, ctypes.byref(pid))
         h = kernel32.OpenProcess(0x1000, False, pid.value)
-        if not h:
-            return ''
-        try:
-            buf = ctypes.create_unicode_buffer(512)
-            size = w.DWORD(512)
-            if kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
-                return os.path.splitext(os.path.basename(buf.value))[0].lower()
-        finally:
-            kernel32.CloseHandle(h)
+        if h:
+            try:
+                buf = ctypes.create_unicode_buffer(512)
+                size = w.DWORD(512)
+                if kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+                    name = os.path.splitext(os.path.basename(buf.value))[0].lower()
+                tok = w.HANDLE()
+                if ctypes.windll.advapi32.OpenProcessToken(h, 0x8, ctypes.byref(tok)):
+                    try:
+                        elev = w.DWORD()
+                        tsize = w.DWORD()
+                        ok = ctypes.windll.advapi32.GetTokenInformation(tok, 20, ctypes.byref(elev), 4, ctypes.byref(tsize))
+                        elevated = bool(ok and elev.value != 0)
+                    finally:
+                        kernel32.CloseHandle(tok)
+            finally:
+                kernel32.CloseHandle(h)
     except Exception:
         pass
-    return ''
+    if len(_FG_INFO_CACHE) > 256:
+        _FG_INFO_CACHE.clear()
+    _FG_INFO_CACHE[fg] = (name, elevated, now)
+    return name, elevated
+
+
+def foreground_process_name():
+    try:
+        fg = int(user32.GetForegroundWindow())
+        if not fg:
+            return ''
+        return _query_fg_info(fg)[0]
+    except Exception:
+        return ''
 
 
 def self_elevated():
+    if _SELF_ELEVATED[0] is not None:
+        return _SELF_ELEVATED[0]
     try:
-        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        v = bool(ctypes.windll.shell32.IsUserAnAdmin())
+        _SELF_ELEVATED[0] = v
+        return v
     except Exception:
+        _SELF_ELEVATED[0] = False
         return False
 
 
 def foreground_elevated():
     try:
-        fg = user32.GetForegroundWindow()
-        pid = w.DWORD()
-        user32.GetWindowThreadProcessId(fg, ctypes.byref(pid))
-        h = kernel32.OpenProcess(0x1000, False, pid.value)
-        if not h:
+        fg = int(user32.GetForegroundWindow())
+        if not fg:
             return False
-        try:
-            tok = w.HANDLE()
-            if not ctypes.windll.advapi32.OpenProcessToken(h, 0x8, ctypes.byref(tok)):
-                return False
-            try:
-                elev = w.DWORD()
-                size = w.DWORD()
-                ok = ctypes.windll.advapi32.GetTokenInformation(tok, 20, ctypes.byref(elev), 4, ctypes.byref(size))
-                return bool(ok and elev.value != 0)
-            finally:
-                kernel32.CloseHandle(tok)
-        finally:
-            kernel32.CloseHandle(h)
+        return _query_fg_info(fg)[1]
     except Exception:
         return False
 

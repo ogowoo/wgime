@@ -29,6 +29,7 @@ VK_VOICE_UP = 0xF7      # 合成: Ctrl+Alt+V 松开 (按住说话用)
 VK_QUIT = 0xFC          # 合成: Ctrl+Alt+Q 退出 (python 额外)
 VK_PUNCT = 0xFD         # 合成: Ctrl+. 全/半角标点切换 (python 额外)
 VK_PF = 0xF5            # 合成: 焦点进了密码框 —— 让 main 把没上屏的拼音/联想清掉 (第九十二轮)
+VK_CLEAR_ASSOC = 0xF4   # 合成: 仅联想态按回车时透传回车并清掉联想候选框
 
 # ---------- 可配置快捷键 / 候选操作键 (对齐 C# KeyBordHook: hotkey_* / key_* ) ----------
 SHIFT_TAP = -1          # 哨兵: Shift 轻拍 (对齐 C# ModToggle = 0x80000000)
@@ -156,6 +157,7 @@ PF_PROBE = [None]        # 探测函数 (main 装 win.password_context); None = 
 
 ACTIVE = [False]        # 输入法是否启用 (主线程写入, 钩子线程判定)
 COMPOSING = [False]     # 是否有拼音缓冲/联想 (主线程写入; 空缓冲时空格/退格/回车透传)
+ASSOC_ONLY = [False]    # 仅联想态(无组字/无符号面板/无语音待确认): 回车直接透传给应用
 PUNCT = [True]          # 全角标点开关 (主线程写入; 关闭时标点键透传半角)
 
 EVENTS = queue.Queue()
@@ -295,10 +297,15 @@ def _proc(nCode, wParam, lParam):
                         #     -> 以词定字)。注意这些分支在 C# 里只要求 bare, **Shift 按着也照吞** (只有 a-z 与以词定字
                         #     要求 !sh) —— 原来这里先 `if shift: 透传`, 导致 Shift+数字/空格/退格在组字中漏给应用。
                         if COMPOSING[0]:
-                            if 0x30 <= vk <= 0x39:             # 0-9: 选候选 / v 模式续码 (C# 346-351)
+                            if not shift and 0x30 <= vk <= 0x39:   # 裸 0-9: 选候选 / v 模式续码; Shift+数字留给标点 (!@#...)
                                 EVENTS.put(vk)
                                 return 1
-                            if vk in _swallow[0]:              # 退格/取消/回车/空格 + 翻页键 + PgUp/PgDn 常驻
+                            # 仅联想态(无组字缓冲)按回车: 直接透传回车给应用(如聊天发送/Shift+Enter换行), 并通知主线程收起联想框
+                            if ASSOC_ONLY[0] and vk == KEYS.get('raw', 0) and vk != 0:
+                                EVENTS.put(VK_CLEAR_ASSOC)
+                                return user32.CallNextHookEx(None, nCode, wParam, lParam)
+                            # 翻页键若映射到标点键(- = , . ; ' / \ [ ] `), 按住 Shift 时让给标点 (—— ＋ 《 》 等)
+                            if vk in _swallow[0] and not (shift and vk in (0xBD, 0xBB, 0xBC, 0xBE, 0xBA, 0xDE, 0xBF, 0xDC, 0xDB, 0xDD, 0xC0)):
                                 EVENTS.put(vk)
                                 return 1
                             if not shift and vk in _swallow_pick[0]:   # 以词定字 (C# 372: 额外要求 !sh)
@@ -306,13 +313,13 @@ def _proc(nCode, wParam, lParam):
                                 return 1
                         # 中文标点 (cnpunct 开时): 标准输入法全角映射 —— 吞 , . ; ' ` 及 Shift 变体、
                         # 任意 Shift 的 \ [ ] (裸=、 【 】, Shift=｜ 『 』)、Shift+/ - = (？ —— ＋)、
-                        # 以及**空闲时** Shift+数字行 (！＠＃￥％……＆＊（）; 组字中数字已被上面候选分支吞走)。
+                        # 以及 Shift+数字行 (！＠＃￥％……＆＊（）; 联想/组字中同样可直接上屏标点)。
                         # 裸 / - = 与 Shift+字母 不在表里: 透传半角 (对齐标准输入法)。
                         if PUNCT[0] and (
                                 vk in (0xBC, 0xBE, 0xBA, 0xDE, 0xC0)      # , . ; ' ` -> 任意 shift 都吞
                                 or (shift and vk in (0xBF, 0xBD, 0xBB))   # Shift+/ - = -> ？ —— ＋
                                 or vk in (0xDC, 0xDB, 0xDD)               # \ [ ] -> 任意 shift (裸=、 【 】, Shift=｜ 『 』)
-                                or (shift and 0x30 <= vk <= 0x39 and not COMPOSING[0])):   # Shift+1..0 -> ！…（）
+                                or (shift and 0x30 <= vk <= 0x39)):       # Shift+1..0 -> ！…（）
                             EVENTS.put(vk | (0x200 if shift else 0))
                             return 1
                         if shift:                              # Shift 修正键: 透传

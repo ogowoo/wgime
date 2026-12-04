@@ -641,7 +641,7 @@ def open_data_dir():
 
 VK = dict(F8=0x77, SPACE=0x20, BACK=0x08, ESC=0x1B, ENTER=0x0D, MINUS=0xBD, EQUALS=0xBB,
           LBRACKET=0xDB, RBRACKET=0xDD, TAP=0xF8, MODE=0xF9, TRAD=0xFA, MAKEWORD=0xFB, SEMI=0xBA, QUIT=0xFC,
-          PUNCT=0xFD, VOICE=0xF6, VOICE_UP=0xF7, PF=0xF5)
+          PUNCT=0xFD, VOICE=0xF6, VOICE_UP=0xF7, PF=0xF5, CLEAR_ASSOC=0xF4)
 MODE_NAMES = ('混合', '拼音', '五笔', '词典', '语音')
 MODE_VOICE = 4                     # 「语音」模式: 不组字 (按键透传), 候选条显示录音/识别状态 (第四十七轮)
 
@@ -706,6 +706,10 @@ class Ime:
 
 ime = Ime()
 apply_config()
+try:
+    win.self_elevated()
+except Exception:
+    pass
 
 # root 已在建表前创建(用于冷启动加载窗), 这里直接用它建候选条
 bar = CandBar(root, DATA_DIR)             # data_dir 用于位置持久化 (C# 同款 DataDir\pos.txt)
@@ -1126,6 +1130,7 @@ def refresh():
         cands.insert(0, ph)
     ime.cands = cands
     hook.COMPOSING[0] = bool(ime.buf or ime.assoc_showing or ime.sym_cat)
+    hook.ASSOC_ONLY[0] = bool(ime.assoc_showing and not ime.buf and not ime.sym_cat and _VOICE.get('text') is None)
     _dfn('refresh buf=%s cands=%s' % (ime.buf, [repr(c) for c in cands[:4]]))
     # 五笔唯一四码自动上屏; 但首位是启动器候选时不自动上屏 (对齐 C# !appSet.Contains(cands[0]): 否则会变成自动启动程序)
     if (ime.mode == 2 and exact_wubi and not extendable and len(ime.buf) >= 4 and cands
@@ -1647,7 +1652,7 @@ def effective_keyfix():
 
 
 def inject(text):
-    # 第一笔上屏分段计时：区分繁简转换、模式判断、固定 keyup 等待和 Win32 注入耗时。
+    # 第一笔上屏分段计时：SendInput 走直接注入(<1ms, 零线程切换/零乱序)，耗时的剪贴板粘贴(210ms)才进异步队列。
     first_inject = not getattr(inject, '_first_logged', False)
     t0 = time.perf_counter() if first_inject else 0.0
     text = engine.to_trad(text, ime.trad)
@@ -1655,24 +1660,19 @@ def inject(text):
     m = effective_paste_mode()
     t2 = time.perf_counter() if first_inject else 0.0
     if m == 1:                                       # 剪贴板粘贴 (提权/UIPI 回退)
-        win.paste_text(text)
-        _dfn('paste %r' % text)
+        win.enqueue_inject(lambda _t=text: win.paste_text(_t))
+        _dfn('paste(queued) %r' % text)
         return
-    if m == 2:                                       # paste=off: C# 走 SendKeys(不套 keyfix); 无 .NET 时退回普通 key 注入
-        time.sleep(0.03)
+    if m == 2:                                       # paste=off: 直接 SendInput, 不阻塞 sleep(0.03)
         n = win.send_unicode(text)
         _dfn('inject(sendkeys-fallback) %r sent=%s' % (text, n))
         return
-    time.sleep(0.03)                                 # 让被吞按键的 keyup 先排空
     fix = effective_keyfix()
     if fix and not win.self_elevated() and win.foreground_elevated():
-        win.paste_text(text)                          # UIPI 回退: SendInput 注入不了提权窗口(与 C# auto/keyfix 一致)
-        _dfn('paste(uipi) %r' % text)
+        win.enqueue_inject(lambda _t=text: win.paste_text(_t))   # UIPI 回退: SendInput 注入不了提权窗口
+        _dfn('paste(uipi,queued) %r' % text)
         return
-    if fix:
-        n = win.send_unicode_qtfix(text)              # Qt 吞字修复: 全角标点后 X+Back
-    else:
-        n = win.send_unicode(text)
+    n = win.send_unicode_qtfix(text) if fix else win.send_unicode(text)
     _dfn('inject %r sent=%s' % (text, n))
     if first_inject:
         inject._first_logged = True
@@ -2463,6 +2463,36 @@ def _read_disabled():
         return set()
 
 
+def _read_autostart():
+    try:
+        return set(l.strip().lower() for l in read_text(os.path.join(DATA_DIR, 'plugins-autostart.txt')).split('\n') if l.strip())
+    except OSError:
+        return set()
+
+
+_AUTOSTART_DONE = [False]
+
+
+def _run_autostart_plugins():
+    """启动后自动运行勾选了「随输入法启动」的插件（已禁用的跳过，仅启动执行一次）。"""
+    if _AUTOSTART_DONE[0]:
+        return
+    _AUTOSTART_DONE[0] = True
+    auto = _read_autostart()
+    if not auto:
+        return
+    dis = _read_disabled()
+    for info in _list_plugin_files():
+        fpath = info.get('file') or ''
+        fn = os.path.basename(fpath).lower()
+        if fn and fn in auto and fn not in dis:
+            _dfn_always('plugin autostart: %s (%s)' % (info.get('name') or fn, fn))
+            try:
+                _run_plugin_file(fpath)
+            except Exception as ex:
+                _dfn('plugin autostart err %s %r' % (fn, ex))
+
+
 def _run_plugin_file(path):
     """按文件运行插件: .py 用已加载模块的 run() (无则即时加载); .txt 走 steps/[python]/[csharp]."""
     fn = os.path.basename(path)
@@ -2645,6 +2675,11 @@ def handle(vk):
             reset()
             _dfn('passfield: cleared pending composition (buf/link/panel)')
         return
+    if vk == VK['CLEAR_ASSOC']:
+        if ime.assoc_showing and not ime.buf:
+            clear_assoc()
+            bar.hide()
+        return
     if not ime.active:
         return
     # 语音识别结果待确认 (第四十七轮, voice_auto=0): 空格/回车/1 上屏, Esc 丢弃
@@ -2769,7 +2804,13 @@ def handle(vk):
     elif vk == K['raw']:
         if ime.buf:
             inject(ime.buf)
-        reset()
+            reset()
+        elif ime.assoc_showing:
+            clear_assoc()
+            bar.hide()
+            win.send_key_return()
+        else:
+            reset()
     elif vk in (K['pageup'], K['pagedown']) and K['pageup'] != K['pagedown']:
         tp = (len(ime.cands) + 8) // 9
         if tp > 0:
@@ -3047,6 +3088,10 @@ def _deferred_plugins():
         load_appmodes()
     except Exception as e:
         _dfn('deferred plugins err %r' % e)
+    try:
+        root.after(150, _run_autostart_plugins)
+    except Exception:
+        pass
 
 
 def _tray_selfcheck(tries=0):
@@ -3239,7 +3284,9 @@ def poll():
         _maybe_admin_hint()   # 提权前台 + 未提权 wgime: 托盘提示(节流一次)
     finally:
         hook.COMPOSING[0] = bool(ime.buf or ime.assoc_showing or ime.sym_cat
-                                 or _VOICE.get('text') is not None)   # 语音待确认结果也要让钩子吞空格/Esc/数字
+                                 or _VOICE.get('text') is not None)
+        hook.ASSOC_ONLY[0] = bool(ime.assoc_showing and not ime.buf and not ime.sym_cat
+                                  and _VOICE.get('text') is None)   # 语音待确认结果也要让钩子吞空格/Esc/数字
                                                                      # (第五十一轮: 以前这一拍就把 COMPOSING
                                                                      #  重算成 False, 识别结果永远收不回来)
         try:
@@ -3256,8 +3303,8 @@ try:                                     # 第八十二轮: 私有依赖目录�
 except Exception as _e:
     _dfn('deps: site path err %r' % (_e,))
 root.after(8, poll)
-root.after(30, _deferred_plugins)        # 30ms  : plugins/tools.txt/pastemode (~55ms)
-root.after(150, _deferred_tray)          # 150ms : 托盘对象 + 图标线程 (~300ms)
+root.after(30, _deferred_tray)           # 30ms  : 托盘对象 + 图标线程 (先于插件装载, 不被插件阻塞)
+root.after(150, _deferred_plugins)       # 150ms : plugins/tools.txt/pastemode
 root.after(600, _deferred_tools)         # 600ms : tools 懒装载 + 通知回调 (~150ms)
 root.after(2000, _deferred_depcheck)     # 2s    : 首启可选依赖自检 (第八十二轮; 只问一次)
 root.after(7000, _deferred_update_check)  # 7s   : 后台查一次新版本 (第八十五轮; 只提示, 不自动重启)

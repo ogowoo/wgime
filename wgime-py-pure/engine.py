@@ -11,6 +11,7 @@
         (读取时按 '\n' 切行后必须 rstrip('\r'): read_text 是二进制解码, CRLF 的 \r 会留在行尾)
 """
 import bisect
+import gc
 import math
 import os
 import re
@@ -597,26 +598,31 @@ _REV_WB_PAUSE = 0.008     # 让出时长(秒): 不让出的话主线程(按键)�
 
 
 class _YieldingReader(object):
-    """给 pickle 包一层: 两次 read 之间 sleep 一下让出 GIL.
+    """给 pickle 包一层: 按字节预算(每 256KB)让出一次 GIL, 避免 Windows 下高频小 sleep 拖慢数秒并争抢调度."""
 
-    `_pickle` 在调用 read() 时会释放 GIL, 于是在**后台线程**里反序列化大对象时, 主线程(按键/候选条)
-    照样能拿到 GIL 干活 —— 否则一整块 C 级反序列化会把输入路径卡住 (实测不让出时首键能到上百 ms)。
-    每次让出很短 (默认 0.2ms): 46MB / 8KB ≈ 5900 次 read -> 总共多花 ~1.2s, 但都在后台。
-    """
-
-    def __init__(self, f, pause=0.0002):
+    def __init__(self, f, pause=0.0005, chunk_bytes=262144):
         self._f = f
         self._pause = pause
+        self._chunk = chunk_bytes
+        self._acc = 0
+
+    def _maybe_yield(self, nbytes):
+        if not self._pause:
+            return
+        self._acc += nbytes
+        if self._acc >= self._chunk:
+            self._acc = 0
+            time.sleep(self._pause)
 
     def read(self, n=-1):
-        if self._pause:
-            time.sleep(self._pause)
-        return self._f.read(n)
+        data = self._f.read(n)
+        self._maybe_yield(len(data))
+        return data
 
     def readline(self, n=-1):
-        if self._pause:
-            time.sleep(self._pause)
-        return self._f.readline(n)
+        data = self._f.readline(n)
+        self._maybe_yield(len(data))
+        return data
 
 
 def build_rev_wb(wb, chunk=_REV_WB_CHUNK, pause=_REV_WB_PAUSE):
@@ -889,7 +895,7 @@ def cache_sig(dict_dir, data_dir=None):
             files.append([os.path.getsize(p), int(os.path.getmtime(p))])
         except OSError:
             files.append(None)
-    sig = {'ver': CACHE_VER, 'dir': os.path.abspath(dict_dir), 'files': files}
+    sig = {'ver': CACHE_VER, 'dir': os.path.normcase(os.path.abspath(dict_dir)), 'files': files}
     if data_dir:
         p = os.path.join(data_dir, 'userwords.txt')
         try:
@@ -909,12 +915,26 @@ def read_cache_sig(data_dir):
         return None
 
 
+def _sig_match(saved, current):
+    if not isinstance(saved, dict) or not isinstance(current, dict):
+        return False
+    if saved == current:
+        return True
+    s2 = dict(saved)
+    c2 = dict(current)
+    if isinstance(s2.get('dir'), str):
+        s2['dir'] = os.path.normcase(s2['dir'])
+    if isinstance(c2.get('dir'), str):
+        c2['dir'] = os.path.normcase(c2['dir'])
+    return s2 == c2
+
+
 def cache_is_reusable(dict_dir, data_dir):
     """本机这次启动能不能直接用缓存 (与 Engine._load_cache 同源判定, 供启动提示复用)."""
     try:
         if not os.path.exists(os.path.join(data_dir, 'dict-cache.pkl')):
             return False
-        return read_cache_sig(data_dir) == cache_sig(dict_dir, data_dir)
+        return _sig_match(read_cache_sig(data_dir), cache_sig(dict_dir, data_dir))
     except Exception:
         return False
 
@@ -1025,41 +1045,87 @@ class Engine:
             self._save_cache(self._paths())
         self.load_ms = (time.time() - t0) * 1000
         self._init_state()
+        try:
+            if hasattr(gc, 'freeze'):
+                gc.freeze()
+            gc.set_threshold(2000, 20, 20)
+        except Exception:
+            pass
 
     def _merge_user_words(self):
-        """把 userwords.txt 合并进候选表并重建索引 (启动/热重载共用, 避免导入码表后丢用户词).
-
-        第五十一轮修: 以前**只并拼音表 + 重建 pk/pv** —— 于是"重启/导入码表后"用户词丢了五笔注册
-        与简拼索引(会话内造词正常, 因为 `add_user_word` 两样都补), 用户看到的是"造的词过一会儿
-        就只有全拼能打出来, 简拼 nhsj / 五笔码都查不到"。C# `BuildDicts` 的顺序是
-        MergeUserWords(py) → MergeUserWordsWb(wb, CharWb) → BuildAcro(py), 这里对齐。
-        依赖 `char_wb`(算构词码), 所以调用方必须保证三张派生表已就绪 —— 见 `_init_state` 的次序。
-        """
+        """把 userwords.txt 增量合并进候选表与索引 (避免每次启动全量排序 30 万条码表耗时 1-2s)."""
         if not self.user_words:
             return
+        if len(self.user_words) > 2000:
+            for w, c in self.user_words.items():
+                cur = self.py.get(c)
+                if cur:
+                    if (' ' + cur + ' ').find(' ' + w + ' ') < 0:
+                        self.py[c] = cur + ' ' + w
+                else:
+                    self.py[c] = w
+            self.pk, self.pv = build_sorted(self.py)
+            wb_changed = False
+            for w in self.user_words:
+                wbc = self.wubi_code_for(w)
+                if not wbc:
+                    continue
+                curw = self.wb.get(wbc)
+                if curw and (' ' + curw + ' ').find(' ' + w + ' ') >= 0:
+                    continue
+                self.wb[wbc] = (curw + ' ' + w) if curw else w
+                wb_changed = True
+            if wb_changed:
+                self.wk, self.wv = build_sorted(self.wb)
+                self._invalidate_rev_wb()
+            self.acro = build_acro(self.py, self.char_py)
+            return
+
+        def _upsert_sorted(ks, vs, code, val):
+            idx = bisect.bisect_left(ks, code)
+            if idx < len(ks) and ks[idx] == code:
+                vs[idx] = val
+            else:
+                ks.insert(idx, code)
+                vs.insert(idx, val)
+
+        wb_changed = False
         for w, c in self.user_words.items():
             cur = self.py.get(c)
             if cur:
                 if (' ' + cur + ' ').find(' ' + w + ' ') < 0:
-                    self.py[c] = cur + ' ' + w
+                    nv = cur + ' ' + w
+                    self.py[c] = nv
+                    _upsert_sorted(self.pk, self.pv, c, nv)
             else:
                 self.py[c] = w
-        self.pk, self.pv = build_sorted(self.py)
-        # 五笔表: 用户词的构词码也要注册 (C# MergeUserWordsWb)
-        wb_changed = False
-        for w in self.user_words:
+                _upsert_sorted(self.pk, self.pv, c, w)
+            # 增量补充简拼索引 (与 build_acro 一致: 2..6 字全汉字)
+            if 2 <= len(w) <= 6 and is_all_cjk(w):
+                parts = []
+                for ch in w:
+                    ps = self.char_py.get(ch)
+                    if not ps:
+                        parts = None
+                        break
+                    parts.append(ps[0][0])
+                if parts:
+                    ak = ''.join(parts)
+                    lst = self.acro.get(ak)
+                    if lst is None:
+                        self.acro[ak] = [w]
+                    elif w not in lst and len(lst) < 200:
+                        lst.append(w)
             wbc = self.wubi_code_for(w)
-            if not wbc:
-                continue
-            curw = self.wb.get(wbc)
-            if curw and (' ' + curw + ' ').find(' ' + w + ' ') >= 0:
-                continue
-            self.wb[wbc] = (curw + ' ' + w) if curw else w
-            wb_changed = True
+            if wbc:
+                curw = self.wb.get(wbc)
+                if not (curw and (' ' + curw + ' ').find(' ' + w + ' ') >= 0):
+                    nw = (curw + ' ' + w) if curw else w
+                    self.wb[wbc] = nw
+                    _upsert_sorted(self.wk, self.wv, wbc, nw)
+                    wb_changed = True
         if wb_changed:
-            self.wk, self.wv = build_sorted(self.wb)
-            self._invalidate_rev_wb()            # 五笔表变了, 反查表作废
-        self.acro = build_acro(self.py, self.char_py)   # 简拼索引必须在并完用户词之后重建
+            self._invalidate_rev_wb()
 
     def reload(self):
         """导入码表后热重载: 重建索引 + 刷新缓存 + 重放用户词(否则已造用户词丢失)."""
@@ -1097,7 +1163,7 @@ class Engine:
                 off = f.tell()                       # 第二段(词典表)的偏移; 文件只有一段时指向 EOF
             # 完整性由 sig(版本+词库目录+码表 size/mtime) + pickle 加载异常保底;
             # 之前对 95MB data 全量 pickle.dumps 算 md5 严重拖慢启动(~1s+), 已移除
-            if obj.get('ver') != self.CACHE_VER or obj.get('sig') != self._cache_sig(paths):
+            if obj.get('ver') != self.CACHE_VER or not _sig_match(obj.get('sig'), self._cache_sig(paths)):
                 self._drop_sig()
                 return False
             (self.py, self.pk, self.pv, self.wb, self.wk, self.wv,
@@ -1158,6 +1224,11 @@ class Engine:
                     # 重建也失败: 记住别再重试 —— 否则词典模式每按一键就起一个读 24MB 码表的线程
                     self._ec_fail = True
                     print('[wgime] 词典表重建失败: %r (词典模式将没有候选)' % (e2,), file=sys.stderr)
+        try:
+            if self._ec_ready and hasattr(gc, 'freeze'):
+                gc.freeze()
+        except Exception:
+            pass
         if self._ec_thread is threading.current_thread():
             self._ec_thread = None          # 只清自己那一格 (第五十一轮: 被失效后已起新线程时别抹掉它)
 
@@ -1231,6 +1302,9 @@ class Engine:
         self.freq_dirty = 0
         self.last_save = time.time()
         self._save_lock = threading.RLock()   # 词频/联想/近期状态锁(可重入): learn+save_freq 共用, 防保存线程遍历活 dict 时被写侧打断
+        self._write_lock = threading.Lock()   # 落盘串行锁: 防止多个 save_freq 后台线程同时写文件
+        self._saving = False
+        self._py_best_cache = {}              # best_sentence 片段缓存: seg -> (best_word, best_freq_score)
         # 用户词 (五笔反查字表: 最长码)
         self.user_words = self.load_user_words()
         self._merge_user_words()
@@ -1310,9 +1384,10 @@ class Engine:
                     if len(lb) > 30000:
                         lb.pop(next(iter(lb)))
             self.freq_dirty += 1
-            if self.freq_dirty >= 50 or time.time() - self.last_save >= 5:
+            if not self._saving and (self.freq_dirty >= 50 or time.time() - self.last_save >= 5):
                 self.freq_dirty = 0
                 self.last_save = time.time()
+                self._saving = True
                 spawn = True
         if spawn:
             threading.Thread(target=self.save_freq, daemon=True).start()
@@ -1382,17 +1457,29 @@ class Engine:
             if best[i] == NEG:
                 continue
             for ln in range(1, min(12, n - i) + 1):
-                val = self.py.get(code[i:i + ln])
-                if val is None:
+                seg = code[i:i + ln]
+                cached = self._py_best_cache.get(seg)
+                if cached is None:
+                    val = self.py.get(seg)
+                    if val is None:
+                        self._py_best_cache[seg] = False
+                        continue
+                    bw, bwf = None, -1
+                    for t in val.split(' '):
+                        f = self.word_freq.get(t, 0)
+                        if f > bwf:
+                            bwf, bw = f, t
+                    if bw is None:
+                        self._py_best_cache[seg] = False
+                        continue
+                    cached = (bw, math.log(bwf + 1) - self.log_total_w)
+                    if len(self._py_best_cache) > 50000:
+                        self._py_best_cache.clear()
+                    self._py_best_cache[seg] = cached
+                elif cached is False:
                     continue
-                bw, bwf = None, -1
-                for t in val.split(' '):
-                    f = self.word_freq.get(t, 0)
-                    if f > bwf:
-                        bwf, bw = f, t
-                if bw is None:
-                    continue
-                sc = best[i] + math.log(bwf + 1) - self.log_total_w
+                bw, delta = cached
+                sc = best[i] + delta
                 if sc > best[i + ln]:
                     best[i + ln] = sc
                     frm[i + ln] = i
@@ -1459,31 +1546,36 @@ class Engine:
     #  改一处漏一处的风险比省几行大)
 
     def save_freq(self):
-        # 锁内仅复制可变数据，排序和写盘移到锁外，避免学习线程因大字典排序长时间等待。
+        # 锁内仅做浅拷贝，写盘串行化且原子替换，避免与主线程抢锁及并发写坏文件。
         try:
+            with self._write_lock:
+                try:
+                    with self._save_lock:
+                        freq_items = [list(self.freq_m[m].items()) for m in range(3)]
+                        last_items = [list(self.lastpick_m[m].items()) for m in range(3)]
+                        assoc_items = [(k, v.copy()) for k, v in self.assoc.items()]
+                except (OSError, RuntimeError, ValueError):
+                    return
+                try:
+                    snaps = [sorted(items, key=lambda kv: -kv[1])[:20000] for items in freq_items]
+                    lasts = [items[:20000] for items in last_items]
+                    assoc_snap = sorted(assoc_items, key=lambda kv: -sum(kv[1].values()))[:20000]
+                    for freq_rows, last_rows, suffix in zip(snaps, lasts, MODE_SUFFIX):
+                        _atomic_write(os.path.join(self.data_dir, 'userdict_%s.txt' % suffix),
+                                      '\n'.join('%s %d' % (k, v) for k, v in freq_rows) + ('\n' if freq_rows else ''))
+                        _atomic_write(os.path.join(self.data_dir, 'lastpick_%s.txt' % suffix),
+                                      '\n'.join('%s %s' % (k, v) for k, v in last_rows) + ('\n' if last_rows else ''))
+                    assoc_lines = []
+                    for k, m in assoc_snap:
+                        tops = sorted(m.items(), key=lambda kv: -kv[1])[:8]
+                        assoc_lines.append('%s\t%s' % (k, ' '.join('%s:%d' % (w, c) for w, c in tops)))
+                    _atomic_write(os.path.join(self.data_dir, 'assoc.txt'),
+                                  '\n'.join(assoc_lines) + ('\n' if assoc_lines else ''))
+                except (OSError, RuntimeError, ValueError):
+                    pass
+        finally:
             with self._save_lock:
-                freq_items = [list(self.freq_m[m].items()) for m in range(3)]
-                last_items = [list(self.lastpick_m[m].items()) for m in range(3)]
-                assoc_items = [(k, dict(v)) for k, v in self.assoc.items()]
-        except (OSError, RuntimeError, ValueError):
-            return
-        try:
-            snaps = [sorted(items, key=lambda kv: -kv[1])[:20000] for items in freq_items]
-            lasts = [items[:20000] for items in last_items]
-            assoc_snap = sorted(assoc_items, key=lambda kv: -sum(kv[1].values()))[:20000]
-            for freq_rows, last_rows, suffix in zip(snaps, lasts, MODE_SUFFIX):
-                with open(os.path.join(self.data_dir, 'userdict_%s.txt' % suffix), 'w', encoding='utf-8') as f:
-                    for k, v in freq_rows:
-                        print('%s %d' % (k, v), file=f)
-                with open(os.path.join(self.data_dir, 'lastpick_%s.txt' % suffix), 'w', encoding='utf-8') as f:
-                    for k, v in last_rows:
-                        print('%s %s' % (k, v), file=f)
-            with open(os.path.join(self.data_dir, 'assoc.txt'), 'w', encoding='utf-8') as f:
-                for k, m in assoc_snap:
-                    tops = sorted(m.items(), key=lambda kv: -kv[1])[:8]
-                    print('%s	%s' % (k, ' '.join('%s:%d' % (w, c) for w, c in tops)), file=f)
-        except (OSError, RuntimeError, ValueError):
-            pass
+                self._saving = False
 
     # ---------- candidate assembly (对齐 ShowCharatar) ----------
     def candidates(self, keys, mode, py_code=None):

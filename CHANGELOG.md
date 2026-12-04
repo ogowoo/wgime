@@ -1,5 +1,45 @@
 ---
 
+## 2026-12-03 (第九十七轮: 应用 1.2.20 perf-ux 补丁 + 修两个补丁引入的回归)
+
+**来源**：`wgime-1.2.20-perf-ux.patch`（wgime-py-pure 六模块 +315 行）。
+
+**补丁内容**：
+- **钩子线程零跨进程调用**（最大一项）：`password_context()` 改读 `_pf_watch` 发布的原子快照
+  （`_PF_SNAPSHOT`），消除 LL 钩子因目标窗口忙/SendMessage 超时造成的 ~1s 系统级按键卡顿；
+  `_PF_WAKE` 事件驱动，空闲 0.5s/活动 0.08s。
+- **上屏不再阻塞主线程**：剪贴板粘贴/UIPI 回退走 `win.enqueue_inject` 单线程 FIFO 队列；
+  `paste=off` 移除 `sleep(0.03)`；`set_topmost` 默认异步（SWP_ASYNCWINDOWPOS）。
+- **候选条**：绘制内容/尺寸/geometry/topmost 全部缓存化（不变不画）；建窗预热 overlay 样式；
+  `_shell_windows`/`_window_anchor` 缓存封顶 512。
+- **引擎**：`_YieldingReader` 按 256KB 字节预算让出 GIL（替代每次 read 都 sleep）；
+  `gc.freeze` + 阈值调优；cache_sig 路径大小写归一；`_merge_user_words` 增量索引
+  （≤2000 用户词不再全量排序 30 万码表）；`best_sentence` 段缓存；`save_freq` 写锁 + 原子写。
+- **UX 行为变更（有意）**：组字中 Shift+数字/Shift+标点映射键让给全角标点（先上屏首候选再上屏标点，
+  对齐标准输入法习惯，不再当候选键）；纯联想态回车直接透传给应用（聊天发送）并收起联想框
+  （VK_CLEAR_ASSOC）；插件管理器新增「随输入法启动」（`plugins-autostart.txt`）；
+  托盘加载（30ms）先于插件装载（150ms）。
+
+**补丁引入的两个回归（本轮回归抓到并已修）**：
+1. `bar._set_geom` 缓存只比自己上次请求的字符串 —— 窗口被外部挪动后"未拖动时每次 show 回会话位置"
+   的契约被静默吞掉（bar-pos B2 红）。修：缓存校验加 `top.geometry()` 当前请求串比对（Tk 本地查询，
+   无系统调用）。
+2. 建窗即 `withdraw()` 使未映射窗口 winfo_x/y 冻结 —— `_save_pos` 落盘读到旧值（bar-pos B3/B5 红）。
+   修：未映射时解析请求的几何字符串，已映射仍用 winfo（真实位置，含外部挪动）。
+
+**测试适配**：passfield W10-W16/P3-P5 按快照架构适配（`_pf_watch` 循环体拆出 `_pf_poll_once()`
+供测试同步驱动；W 段补前台窗口桩 + 探测函数桩）；hook 矩阵 2 组按"组字中 Shift+数字让标点"新行为
+更新；dsl-verbs-test 的 wgime.bat 路径补第九十六轮重组遗漏（`bat\wgime.bat`）。
+
+**验证**：harness 全绿 / bar-pos 13 / passfield 56 / deps 51 / dsl-verbs 43 / embedded-isolation 14 /
+undefined-globals 0；dist 已重建（1260.8 KB，THIRD-ISOLATION-OK）。
+test_bar_render 有 3 项 bbox 失败 —— 打补丁前在本机即红（DPI 环境差异，±2px），与补丁无关，待查。
+
+**注意**：版本号未动（仍 1.2.20-py，发版时才升）；`package\` 未刷新（会覆盖用户活配置，
+发版流程里按 AGENTS §7 先备份再做）。
+
+---
+
 ## 2026-12-02 (第九十六轮: 目录重组 + git 历史清洗; 放弃 TSF; C# 维护冻结)
 
 **三项战略决策落地**（均为分析驱动，详见 `docs/PROJECT-ANALYSIS.md`）：

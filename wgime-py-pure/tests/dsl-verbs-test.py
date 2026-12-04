@@ -22,7 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PURE = os.path.dirname(HERE)
 ROOT = os.path.dirname(PURE)
 PLUGMOD = os.path.join(PURE, 'plugins.py')
-BAT = os.path.join(ROOT, 'wgime.bat')
+BAT = os.path.join(ROOT, 'bat', 'wgime.bat')
 SPEC = os.path.join(ROOT, 'docs', 'WGIME_插件规范.md')
 
 fails = []

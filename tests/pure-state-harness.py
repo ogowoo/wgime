@@ -255,8 +255,8 @@ def main():
             (0x31, True, False, True, 0x31 | 0x200),    # 空闲 Shift+1 -> 吞 (！)
             (0x34, True, False, True, 0x34 | 0x200),    # 空闲 Shift+4 -> 吞 (￥)
             (0x30, True, False, True, 0x30 | 0x200),    # 空闲 Shift+0 -> 吞 (）)
-            (0x31, True, True, True, 0x31),             # 组字中 Shift+1: 仍是数字(无 shift 位), 选候选
-            (0x35, True, True, True, 0x35),             # 组字中 Shift+5: 同上
+            (0x31, True, True, True, 0x31 | 0x200),    # 组字中 Shift+1 -> 吞 (！; 1.2.20 perf-ux 补丁: Shift+数字让给标点, 先上屏首候选)
+            (0x35, True, True, True, 0x35 | 0x200),    # 组字中 Shift+5 -> 同上 (％)
             (0xBC, False, False, True, 0xBC),           # 裸 , -> ，
             (0xBC, True, False, True, 0xBC | 0x200),    # Shift+, -> 《
             (0xBF, False, False, False, None),          # 裸 / -> 透传
