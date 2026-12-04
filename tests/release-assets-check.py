@@ -62,7 +62,7 @@ def main():
     a = ap.parse_args()
 
     dist = read(os.path.join(a.repo, 'wgime-py-pure', 'dist', 'wgime-py.py'))
-    tpl = {'python': read(os.path.join(a.repo, 'config.txt')),
+    tpl = {'python': read(os.path.join(a.repo, 'shared', 'config.txt')),
            'bat': read(os.path.join(a.repo, 'release', 'config.txt')),
            'ps1': read(os.path.join(a.repo, 'release', 'config.txt'))}
 
