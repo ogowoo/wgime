@@ -31,6 +31,9 @@
 **行为取舍（实测需观察）**：目标窗口切换瞬间的提交会被丢弃（fail-closed）；词库构建期热键暂不可用；
 候选/慢路径新增详细日志（含原始编码）；beam 每边 Top8 截断先于 `learnk`/`recentk` 加权。
 
+**发布回验（全过）**：release id 487561321；tag `v1.2.23` = 本地 HEAD `23d4240`；线上三资产 SHA256 与 stage 全同
+（bat 8aaee007 / ps1 7d64e475 / python 0300a855）；python 包内层 `wgime-py.py` 与 dist 逐字节一致；body 无 `?`、含完整资产表。
+
 **发版 v1.2.23**：连锁动作全做（rebuild-wgime-bat-payload → build-wgime-ps1 → sync-dist）；
 python 版无功能变更，版本号随发布列车 -> `1.2.23-py`（保证自动更新 inner >= tag，否则 raw 通道
 会以"下载到旧版本"拒绝）。三资产 zip，body 含完整资产表 sha256。
